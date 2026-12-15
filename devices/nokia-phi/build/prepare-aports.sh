@@ -1,0 +1,77 @@
+#!/bin/sh
+# Builds the local package set for the Nokia Lumia 920 (nokia-phi)
+# inside a pmaports clone.
+#   prepare-aports.sh <pmaports-dir> <repo-dir>
+# - linux-nokia-phi: the pmOS apq8064 kernel package for MSM8960 plus our patches
+# - device-nokia-phi: from this repo
+# Nothing here contains vendor files.
+set -eu
+
+if [ "$#" -ne 2 ]; then
+	echo "usage: $0 <pmaports-dir> <repo-dir>" >&2
+	exit 1
+fi
+
+PMA="$1"
+REPO="$2"
+DEV="$REPO/devices/nokia-phi"
+DST="$PMA/device/testing/linux-nokia-phi"
+SRC="$PMA/device/testing/linux-postmarketos-qcom-apq8064"
+
+[ -d "$PMA" ] || { echo "error: pmaports directory not found: $PMA" >&2; exit 1; }
+[ -d "$DEV" ] || { echo "error: device directory not found: $DEV" >&2; exit 1; }
+if [ ! -d "$SRC" ]; then
+	if [ -d /tmp/pmaports/device/testing/linux-postmarketos-qcom-apq8064 ]; then
+		SRC=/tmp/pmaports/device/testing/linux-postmarketos-qcom-apq8064
+		echo "warning: using $SRC" >&2
+	else
+		echo "error: kernel package not found: $SRC" >&2
+		exit 1
+	fi
+fi
+
+rm -rf "$DST"
+cp -r "$SRC" "$DST"
+
+OLD_CFG="$DST/config-postmarketos-qcom-apq8064.armv7"
+NEW_CFG="$DST/config-nokia-phi.armv7"
+[ -f "$OLD_CFG" ] || { echo "error: config not found: $OLD_CFG" >&2; exit 1; }
+mv "$OLD_CFG" "$NEW_CFG"
+
+[ -d "$DEV/kernel" ] || { echo "error: kernel directory not found: $DEV/kernel" >&2; exit 1; }
+found_patch=
+for f in "$DEV"/kernel/*.patch; do
+	[ -e "$f" ] || continue
+	cp "$f" "$DST/"
+	found_patch=1
+done
+[ -n "$found_patch" ] || { echo "error: no kernel patches in $DEV/kernel" >&2; exit 1; }
+
+if [ -f "$DEV/kernel/config-additions" ]; then
+	cat "$DEV/kernel/config-additions" >> "$NEW_CFG"
+fi
+
+A="$DST/APKBUILD"
+[ -f "$A" ] || { echo "error: APKBUILD not found: $A" >&2; exit 1; }
+sed -i 's|^_flavor=.*|_flavor="nokia-phi"|' "$A"
+sed -i 's|^pkgname=.*|pkgname=linux-nokia-phi|' "$A"
+sed -i 's|^pkgdesc=.*|pkgdesc="Mainline kernel fork for Nokia Lumia 920 (MSM8960)"|' "$A"
+sed -i '/pmb:kconfigcheck-community/d' "$A"
+
+PATCHES=$(cd "$DST" && ls *.patch | sed 's/^/\t/')
+python3 - "$A" "$PATCHES" <<'PY'
+import re, sys
+a, patches = sys.argv[1], sys.argv[2]
+t = open(a).read()
+t = re.sub(r'(\n\t\$_config\n)', lambda m: m.group(1) + patches + "\n", t, count=1)
+t = re.sub(r'sha512sums="[^"]*"', 'sha512sums=""', t, flags=re.S)
+open(a, "w").write(t)
+PY
+
+DEVICE_PKG="$PMA/device/testing/device-nokia-phi"
+[ -d "$DEV/device-nokia-phi" ] || { echo "error: device package not found: $DEV/device-nokia-phi" >&2; exit 1; }
+rm -rf "$DEVICE_PKG"
+cp -r "$DEV/device-nokia-phi" "$DEVICE_PKG"
+
+echo "prepared: $DST"
+grep -n -A8 '^source=' "$A"

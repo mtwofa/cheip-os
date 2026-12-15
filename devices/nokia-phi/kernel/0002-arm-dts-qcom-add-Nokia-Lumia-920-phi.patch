@@ -1,0 +1,55 @@
+diff --git a/arch/arm/boot/dts/qcom/Makefile b/arch/arm/boot/dts/qcom/Makefile
+index 6f89ba4..7de45e6 100644
+--- a/arch/arm/boot/dts/qcom/Makefile
++++ b/arch/arm/boot/dts/qcom/Makefile
+@@ -41,6 +41,7 @@ dtb-$(CONFIG_ARCH_QCOM) += \
+ 	qcom-msm8926-motorola-peregrine.dtb \
+ 	qcom-msm8926-samsung-matisselte.dtb \
+ 	qcom-msm8960-cdp.dtb \
++	qcom-msm8960-nokia-phi.dtb \
+ 	qcom-msm8960-samsung-expressatt.dtb \
+ 	qcom-msm8960-sony-huashan.dtb \
+ 	qcom-msm8974-lge-nexus5-hammerhead.dtb \
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+new file mode 100644
+index 0000000..c0f52d1
+--- /dev/null
++++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Nokia Lumia 920 (RM-821), MSM8960.
++ */
++
++#include "qcom-msm8960.dtsi"
++#include "pm8921.dtsi"
++
++/ {
++	model = "Nokia Lumia 920";
++	compatible = "nokia,phi", "qcom,msm8960";
++};
++
++&{/cpus/cpu@0} {
++	enable-method = "microsoft,parking-protocol";
++	cpu-release-addr = <0x80301000>;
++};
++
++&{/cpus/cpu@1} {
++	enable-method = "microsoft,parking-protocol";
++	cpu-release-addr = <0x80302000>;
++};
++
++&{/reserved-memory} {
++	mpark@80300000 {
++		reg = <0x80300000 0x40000>;
++		no-map;
++	};
++};
++
++&sdcc1 {
++	status = "okay";
++};
++
++&sdcc3 {
++	status = "disabled";
++};

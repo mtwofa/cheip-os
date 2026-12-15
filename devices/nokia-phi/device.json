@@ -1,0 +1,11 @@
+{
+  "name": "Nokia Lumia 920",
+  "codename": "nokia-phi",
+  "arch": "armv7",
+  "pmos_device": "nokia-phi",
+  "status": "port",
+  "maintainer": "mtwofa",
+  "works": [],
+  "missing": ["boot", "display", "touch", "usb", "battery", "wifi", "gpu", "audio", "camera", "modem", "sensors", "bluetooth", "suspend"],
+  "install": "emmc"
+}
