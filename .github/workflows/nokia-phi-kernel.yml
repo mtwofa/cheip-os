@@ -30,6 +30,8 @@ jobs:
           echo "WORK=$WORK" >> "$GITHUB_ENV"
           echo "APORTS=$APORTS" >> "$GITHUB_ENV"
       - name: Build nokia-phi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sh devices/nokia-phi/build.sh "$APORTS" "$PWD"
           pmbootstrap -y install --zap --password "$PMOS_PASSWORD"
