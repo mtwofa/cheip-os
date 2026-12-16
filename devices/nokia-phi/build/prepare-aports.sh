@@ -63,10 +63,27 @@ python3 - "$A" "$PATCHES" <<'PY'
 import re, sys
 a, patches = sys.argv[1], sys.argv[2]
 t = open(a).read()
-t = re.sub(r'(\n\t\$_config\n)', lambda m: m.group(1) + patches + "\n", t, count=1)
+
+# Add our patches to the source list, right before its closing quote. Anchor
+# on the whole source="..." block: upstream has renamed this block's entries
+# before (_config today, config-$_flavor.$arch in older trees), and a patch
+# that is not in $source is silently never applied.
+def add_patches(m):
+    body = m.group(1).rstrip() + "\n"
+    return 'source="' + body + patches + '\n"\n'
+
+t, n = re.subn(r'(?ms)^source="(.*?)"\n', add_patches, t, count=1)
+if n != 1:
+    sys.exit("error: no source= block in " + a)
 t = re.sub(r'sha512sums="[^"]*"', 'sha512sums=""', t, flags=re.S)
 open(a, "w").write(t)
 PY
+
+# Every patch must be in $source=, or abuild never applies it.
+for f in "$DST"/*.patch; do
+	[ -e "$f" ] || continue
+	grep -qF "$(basename "$f")" "$A" || { echo "error: $(basename "$f") is not in source= of $A" >&2; exit 1; }
+done
 
 DEVICE_PKG="$PMA/device/testing/device-nokia-phi"
 [ -d "$DEV/device-nokia-phi" ] || { echo "error: device package not found: $DEV/device-nokia-phi" >&2; exit 1; }
