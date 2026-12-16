@@ -41,6 +41,11 @@ jobs:
           cp -L "$EXP/boot.img" out/boot.img
           cp -L "$EXP/nokia-phi.img" out/nokia-phi.img 2>/dev/null || true
           cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
+      - name: Save pmbootstrap log on failure
+        # the step above stops at the first failing command, so the log is
+        # copied here too; otherwise the artifact has no ci-log.txt
+        if: failure()
+        run: cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
