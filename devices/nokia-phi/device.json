@@ -7,5 +7,6 @@
   "maintainer": "mtwofa",
   "works": [],
   "missing": ["boot", "display", "touch", "usb", "battery", "wifi", "gpu", "audio", "camera", "modem", "sensors", "bluetooth", "suspend"],
-  "install": "emmc"
+  "install": "emmc",
+  "files": "Boot chain: BootShim.efi -> lk1st for MSM8960 -> extlinux.conf in boot/; the deviceinfo asks for no Android boot.img (generate_bootimg=false, generate_extlinux_config=true, flash_method=none). Kernel patches in kernel/, lk1st build script in build/. The image is written to the eMMC by hand: there is no fastboot and no Android boot partition on this phone."
 }

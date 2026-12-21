@@ -6,6 +6,36 @@ permissions:
 env:
   PMOS_PASSWORD: "147147"
 jobs:
+  boot:
+    # BootShim + lk1st-msm8960: the Lumia UEFI starts these, not a boot.img
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build lk1st msm8960
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git gcc-arm-none-eabi
+          git clone --depth 1 https://github.com/Mainline4Lumia/lk2nd lk2nd
+          git -C lk2nd apply "$PWD/lk/cheip-sd.patch"
+          make -C lk2nd TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8960 \
+            LK2ND_COMPATIBLE="nokia,phi" \
+            LK2ND_DTB_HINT="msm8960-nokia-phi" \
+            LK2ND_DISPLAY=cont-splash \
+            LK2ND_SIMPLEFB_DEFAULT="keep" \
+            LK2ND_RAMOOPS_DEFAULT="1" \
+            CHEIP_FASTBOOT_WINDOW=6000 \
+            -j"$(nproc)"
+          mkdir -p out
+          cp lk2nd/build-lk1st-msm8960/lk_s.elf out/emmc_appsboot.mbn
+          curl -fsSL -o out/BootShim.efi https://github.com/imbushuo/boot-shim/releases/download/elf-loader-pre3/BootShim.efi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-boot
+          path: |
+            out/emmc_appsboot.mbn
+            out/BootShim.efi
+          retention-days: 3
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -36,8 +66,9 @@ jobs:
           EXP=$(mktemp -d)
           pmbootstrap export "$EXP"
           mkdir -p out
-          cp -L "$EXP/boot.img" out/boot.img
+          # extlinux boot: the image is the rootfs, there is no boot.img
           cp -L "$EXP/nokia-phi.img" out/nokia-phi.img 2>/dev/null || true
+          cp -L "$EXP/boot.img" out/boot.img 2>/dev/null || true
           cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
