@@ -136,3 +136,39 @@ jobs:
             out/nokia-phi.img
             ci-log.txt
           retention-days: 3
+
+  package:
+    # Bundle every file needed to install on the phone into one versioned zip.
+    needs: [dtb, boot, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-dtb
+          path: stage/dtb
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-boot
+          path: stage/boot
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-kernel
+          path: stage/kernel
+      - name: Stage install files
+        run: |
+          set -eu
+          mkdir -p stage/files
+          cp stage/dtb/qcom-msm8960-nokia-phi.dtb stage/files/
+          cp stage/boot/emmc_appsboot.mbn stage/files/
+          cp stage/boot/BootShim.efi stage/files/
+          cp stage/kernel/nokia-phi.img stage/files/
+          ls -l stage/files
+      - name: Bundle install archive
+        run: sh devices/nokia-phi/build/package.sh stage/files "${GITHUB_SHA::7}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-install
+          path: nokia-phi-*.zip
+          retention-days: 3
