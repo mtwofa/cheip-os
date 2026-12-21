@@ -37,8 +37,10 @@ jobs:
           done
           grep -n 'qcom-msm8960-nokia-phi.dtb' arch/arm/boot/dts/qcom/Makefile
           make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
+          # The top-level %.dtb rule prepends arch/arm/boot/dts itself, so the
+          # goal is relative to that directory.
           make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" \
-            arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+            qcom/qcom-msm8960-nokia-phi.dtb
           ls -l arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
           mkdir -p ../out
           cp arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb ../out/
