@@ -160,10 +160,10 @@ jobs:
         run: |
           set -eu
           mkdir -p stage/files
-          cp stage/dtb/qcom-msm8960-nokia-phi.dtb stage/files/
-          cp stage/boot/emmc_appsboot.mbn stage/files/
-          cp stage/boot/BootShim.efi stage/files/
-          cp stage/kernel/nokia-phi.img stage/files/
+          cp "$(find stage/dtb -name 'qcom-msm8960-nokia-phi.dtb' | head -1)" stage/files/
+          cp "$(find stage/boot -name 'emmc_appsboot.mbn' | head -1)" stage/files/
+          cp "$(find stage/boot -name 'BootShim.efi' | head -1)" stage/files/
+          cp "$(find stage/kernel -name 'nokia-phi.img' | head -1)" stage/files/
           ls -l stage/files
       - name: Bundle install archive
         run: sh devices/nokia-phi/build/package.sh stage/files "${GITHUB_SHA::7}"
