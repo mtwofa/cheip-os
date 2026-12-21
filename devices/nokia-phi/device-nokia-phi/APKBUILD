@@ -1,5 +1,5 @@
 # Reference: <https://postmarketos.org/devicepkg>
-maintainer="mtwofa"
+maintainer="mtwofa <mtwofa@users.noreply.github.com>"
 pkgname=device-nokia-phi
 pkgver=0.1
 pkgrel=0
