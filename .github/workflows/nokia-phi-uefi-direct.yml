@@ -1,0 +1,88 @@
+name: Nokia Lumia 920 UEFI direct boot (alternative)
+
+# Alternative boot path only. It does not replace the lk1st + extlinux chain.
+# This workflow runs only when a person starts it by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Kernel 7.2 with the EFI stub. No lk1st, no extlinux, no rootfs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential gcc-arm-linux-gnueabihf \
+            make bison flex libssl-dev libncurses-dev bc git
+
+      - name: Fetch kernel source
+        run: |
+          # Same pinned source as the main workflow.
+          sh devices/nokia-phi/build/fetch-kernel.sh linux.tar.gz
+          mkdir linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+
+      - name: Apply device patches
+        run: |
+          set -eu
+          cd linux
+          for p in ../devices/nokia-phi/kernel/*.patch; do
+            echo "applying $p"
+            patch -p1 --batch --forward < "$p"
+          done
+
+      - name: Configure kernel with EFI stub
+        run: |
+          set -eu
+          cd linux
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
+          # EFI_STUB puts the UEFI entry point inside zImage, so the Lumia UEFI
+          # can start it directly. ARM_APPENDED_DTB carries our device tree,
+          # because this firmware does not hand one to the kernel.
+          ./scripts/config --enable EFI
+          ./scripts/config --enable EFI_STUB
+          ./scripts/config --enable ARM_APPENDED_DTB
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
+          grep -E '^CONFIG_(EFI|EFI_STUB|ARM_APPENDED_DTB)=' .config
+
+      - name: Build zImage and device tree
+        run: |
+          set -eu
+          cd linux
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" zImage
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" \
+            qcom/qcom-msm8960-nokia-phi.dtb
+          ls -l arch/arm/boot/zImage \
+            arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+
+      - name: Stage output
+        run: |
+          set -eu
+          mkdir -p out
+          cp linux/arch/arm/boot/zImage out/zImage
+          cp linux/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb \
+            out/qcom-msm8960-nokia-phi.dtb
+          cp linux/.config out/kernel.config
+          # One file that holds both the EFI stub kernel and the device tree.
+          cat linux/arch/arm/boot/zImage \
+            linux/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb \
+            > out/zImage-nokia-phi-dtb
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nokia-phi-uefi-direct
+          path: |
+            out/zImage
+            out/zImage-nokia-phi-dtb
+            out/qcom-msm8960-nokia-phi.dtb
+            out/kernel.config
+          retention-days: 3
