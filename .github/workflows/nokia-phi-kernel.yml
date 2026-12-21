@@ -1,11 +1,55 @@
 name: Nokia Lumia 920 kernel
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "devices/nokia-phi/**"
+      - ".github/workflows/nokia-phi-kernel.yml"
+  pull_request:
+    paths:
+      - "devices/nokia-phi/**"
+      - ".github/workflows/nokia-phi-kernel.yml"
 permissions:
   contents: read
 env:
   PMOS_PASSWORD: "147147"
 jobs:
+  dtb:
+    # Compile the one new device tree on the same kernel source as the image
+    # (linux-postmarketos-qcom-apq8064 7.2, tag qcom-apq8064-v7.2, commit below).
+    # A DTS error then shows in a few minutes, and it is the error the real build gets.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile qcom-msm8960-nokia-phi.dtb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl gcc gcc-arm-linux-gnueabihf make bison flex libssl-dev
+          PATCHES="$PWD/devices/nokia-phi/kernel"
+          TAG="qcom-apq8064-v7.2"
+          COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
+          curl -fsSL -o linux.tar.gz "https://github.com/apq8064-mainline/linux/archive/$TAG/$COMMIT.tar.gz"
+          mkdir linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+          cd linux
+          for p in "$PATCHES"/*.patch; do
+            echo "applying $p"
+            patch -p1 --batch --forward < "$p"
+          done
+          grep -n 'qcom-msm8960-nokia-phi.dtb' arch/arm/boot/dts/qcom/Makefile
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" \
+            arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+          ls -l arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+          mkdir -p ../out
+          cp arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb ../out/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nokia-phi-dtb
+          path: out/qcom-msm8960-nokia-phi.dtb
+          retention-days: 3
   boot:
     # BootShim + lk1st-msm8960: the Lumia UEFI starts these, not a boot.img
     runs-on: ubuntu-24.04
