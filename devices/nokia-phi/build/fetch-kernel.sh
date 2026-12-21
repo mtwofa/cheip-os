@@ -26,7 +26,16 @@ trap 'rm -rf "$TMP"' EXIT
 # The tag moved once, so fetch the pinned commit and not the tag.
 git init -q "$TMP/linux"
 git -C "$TMP/linux" remote add origin https://github.com/apq8064-mainline/linux
-git -C "$TMP/linux" fetch -q --depth 1 origin "$COMMIT"
+i=0
+until git -C "$TMP/linux" fetch -q --depth 1 origin "$COMMIT"; do
+	i=$((i + 1))
+	if [ "$i" -ge 5 ]; then
+		echo "error: git fetch failed after $i tries" >&2
+		exit 1
+	fi
+	echo "fetch attempt $i failed, retrying in 10s" >&2
+	sleep 10
+done
 GOT=$(git -C "$TMP/linux" rev-parse FETCH_HEAD)
 if [ "$GOT" != "$COMMIT" ]; then
 	echo "error: fetched $GOT, want $COMMIT" >&2
