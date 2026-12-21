@@ -29,7 +29,9 @@ jobs:
           PATCHES="$PWD/devices/nokia-phi/kernel"
           TAG="qcom-apq8064-v7.2"
           COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
-          curl -fsSL -o linux.tar.gz "https://github.com/apq8064-mainline/linux/archive/$TAG/$COMMIT.tar.gz"
+          # github.com/archive answers 429 to cloud IPs; download from codeload instead.
+          curl -fSL --retry 5 --retry-delay 15 --retry-all-errors -o linux.tar.gz \
+            "https://codeload.github.com/apq8064-mainline/linux/tar.gz/$COMMIT"
           mkdir linux
           tar -xzf linux.tar.gz -C linux --strip-components=1
           cd linux
@@ -103,6 +105,15 @@ jobs:
           APORTS=$(pmbootstrap config aports)
           echo "WORK=$WORK" >> "$GITHUB_ENV"
           echo "APORTS=$APORTS" >> "$GITHUB_ENV"
+      - name: Fetch kernel source into the distfiles cache
+        run: |
+          WORK=$(pmbootstrap config work)
+          mkdir -p "$WORK/cache_distfiles"
+          COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
+          curl -fL --retry 5 --retry-delay 15 --retry-all-errors \
+            -o "$WORK/cache_distfiles/linux-$COMMIT.tar.gz" \
+            "https://codeload.github.com/apq8064-mainline/linux/tar.gz/$COMMIT"
+          ls -l "$WORK/cache_distfiles"
       - name: Build nokia-phi
         run: |
           sh devices/nokia-phi/build.sh "$APORTS" "$PWD"
