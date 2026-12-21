@@ -32,3 +32,8 @@ It contains four files:
 - Kernel starts but no rootfs: check that `nokia-phi.img` is on the SD card or eMMC and that extlinux points to it.
 
 Exact flash commands depend on your tooling. See the Mainline4Lumia guides for Lumia 920 for details.
+
+## Other boot path
+
+A test path starts the kernel straight from the UEFI, without lk1st and
+without extlinux. See `UEFI-DIRECT.md` next to this file.
