@@ -119,7 +119,6 @@ jobs:
           mkdir -p out
           # extlinux boot: the image is the rootfs, there is no boot.img
           cp -L "$EXP/nokia-phi.img" out/nokia-phi.img 2>/dev/null || true
-          cp -L "$EXP/boot.img" out/boot.img 2>/dev/null || true
           cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
       - name: Save the pmbootstrap log
         if: always()
@@ -132,7 +131,6 @@ jobs:
         with:
           name: nokia-phi-kernel
           path: |
-            out/boot.img
             out/nokia-phi.img
             ci-log.txt
           retention-days: 3
@@ -160,10 +158,16 @@ jobs:
         run: |
           set -eu
           mkdir -p stage/files
-          cp "$(find stage/dtb -name 'qcom-msm8960-nokia-phi.dtb' | head -1)" stage/files/
-          cp "$(find stage/boot -name 'emmc_appsboot.mbn' | head -1)" stage/files/
-          cp "$(find stage/boot -name 'BootShim.efi' | head -1)" stage/files/
-          cp "$(find stage/kernel -name 'nokia-phi.img' | head -1)" stage/files/
+          for spec in \
+            "stage/dtb:qcom-msm8960-nokia-phi.dtb" \
+            "stage/boot:emmc_appsboot.mbn" \
+            "stage/boot:BootShim.efi" \
+            "stage/kernel:nokia-phi.img"; do
+            dir=${spec%%:*}; name=${spec#*:}
+            f=$(find "$dir" -type f -name "$name" | head -n 1)
+            [ -n "$f" ] || { echo "error: $name not found under $dir" >&2; exit 1; }
+            cp "$f" stage/files/
+          done
           ls -l stage/files
       - name: Bundle install archive
         run: sh devices/nokia-phi/build/package.sh stage/files "${GITHUB_SHA::7}"
