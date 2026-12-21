@@ -14,6 +14,11 @@ TAG="qcom-apq8064-v7.2"
 COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
 PREFIX="linux-$TAG"
 OUT="$1"
+# git archive -C resolves a relative path inside the clone, so keep it absolute.
+case "$OUT" in
+/*) ;;
+*) OUT="$(pwd)/$OUT" ;;
+esac
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
