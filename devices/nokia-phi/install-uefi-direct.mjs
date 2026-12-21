@@ -71,6 +71,8 @@ console.log(`
 Next:
   1. Remove the phone safely, then restart it (Power + Volume down).
   2. Pick "${TITLE}" in the boot menu.
-  3. To undo: copy ${path.join(bootDir, "BCD.cheipdirbak")} over BCD
-     and delete ${path.join(sysBoot, KERNEL_NAME)}.
+  3. To undo: delete ${path.join(sysBoot, KERNEL_NAME)}, then copy
+     ${path.join(bootDir, "BCD.cheipdirbak")} over BCD.
+     If the installer ran after this script, that backup has no normal Cheip OS
+     entry: run the installer boot menu step again after the copy.
 `);

@@ -73,9 +73,30 @@ file. Option 1 is the one that matches this artifact.
 
 ## Go back to the normal chain
 
-Copy `BCD.cheipdirbak` over `BCD` in `\EFIESP\efi\Microsoft\Boot\`, then delete
+The result depends on the order. Check which file you ran first.
+
+**The script ran last** (the normal case): `BCD.cheipdirbak` holds the menu
+with the normal Cheip OS entry. Copy it over `BCD` in
+`\EFIESP\efi\Microsoft\Boot\`, then delete
 `\Windows\System32\Boot\cheipdir.efi`. That removes only this test entry; the
-normal Cheip OS entry stays. The installer's `BCD.cheipbak` is left as it is.
+normal Cheip OS entry stays.
+
+**The installer ran after the script**: `BCD.cheipdirbak` is older than the
+installer's change, so it does **not** have the normal Cheip OS entry. Copying
+it back removes that entry too. In this order do this instead:
+
+1. Delete `\Windows\System32\Boot\cheipdir.efi`.
+2. Run the installer's boot menu step again (the page's "Start Cheip OS by
+default" button) to add the normal entry back. Keep the same default choice
+as before.
+
+Restoring `BCD.cheipdirbak` in this order is safe only if you then run the
+installer again.
+
+`BCD.cheipbak` (the installer's own copy) is used only by the installer. If
+the script ran first, that copy was made after the test entry was added, so
+it can still hold the test entry. That entry is harmless: delete
+`cheipdir.efi` and the menu item does nothing.
 
 If the whole boot menu is broken, restore the files from the
 `nokia-phi-install` artifact: `emmc_appsboot.mbn`, `BootShim.efi` and
