@@ -13,9 +13,10 @@ deviceinfo_arch="armv7"
 deviceinfo_chassis="handset"
 
 # Bootloader related
+# The Lumia UEFI runs BootShim, BootShim runs lk1st (boot/emmc_appsboot.mbn),
+# lk1st reads extlinux.conf and starts the kernel from the eMMC. There is no
+# Android boot image and no fastboot on this phone.
 deviceinfo_dtb="qcom-msm8960-nokia-phi"
-deviceinfo_append_dtb="true"
-deviceinfo_generate_bootimg="true"
-deviceinfo_flash_method="fastboot"
-deviceinfo_flash_pagesize="2048"
-deviceinfo_dtb_second="false"
+deviceinfo_generate_bootimg="false"
+deviceinfo_generate_extlinux_config="true"
+deviceinfo_flash_method="none"

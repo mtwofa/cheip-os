@@ -12,10 +12,10 @@ index 6f89ba4..7de45e6 100644
  	qcom-msm8974-lge-nexus5-hammerhead.dtb \
 diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 new file mode 100644
-index 0000000..c0f52d1
+index 0000000..226bf73
 --- /dev/null
 +++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,61 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Nokia Lumia 920 (RM-821), MSM8960.
@@ -29,6 +29,13 @@ index 0000000..c0f52d1
 +	compatible = "nokia,phi", "qcom,msm8960";
 +};
 +
++/*
++ * The Windows Phone UEFI brings the second Krait core up during POST and
++ * parks it in an ACPI MP parking protocol v1 mailbox: the parked_address of
++ * the GICC entries in the ACPI MADT. On MSM8960 Lumias the mailboxes sit at
++ * 0x80300000 plus 0x1000 for each CPU (the map the Lumia 1020 RM-875 MADT
++ * reports). Check the 920's own MADT if a core does not wake.
++ */
 +&{/cpus/cpu@0} {
 +	enable-method = "microsoft,parking-protocol";
 +	cpu-release-addr = <0x80301000>;
@@ -40,16 +47,33 @@ index 0000000..c0f52d1
 +};
 +
 +&{/reserved-memory} {
++	/* The parking mailboxes and the firmware loop next to them */
 +	mpark@80300000 {
 +		reg = <0x80300000 0x40000>;
 +		no-map;
 +	};
 +};
 +
++/* eMMC VCC rail of the soldered 32 GB card (LDO5, 2.95 V) */
++&rpm {
++	regulators {
++		compatible = "qcom,rpm-pm8921-regulators";
++
++		pm8921_l5: l5 {
++			regulator-boot-on;
++			regulator-min-microvolt = <2950000>;
++			regulator-max-microvolt = <2950000>;
++			bias-pull-down;
++		};
++	};
++};
++
 +&sdcc1 {
++	vmmc-supply = <&pm8921_l5>;
 +	status = "okay";
 +};
 +
++/* No microSD slot on this phone */
 +&sdcc3 {
 +	status = "disabled";
 +};

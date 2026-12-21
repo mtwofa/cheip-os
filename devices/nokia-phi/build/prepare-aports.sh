@@ -57,6 +57,11 @@ sed -i 's|^_flavor=.*|_flavor="nokia-phi"|' "$A"
 sed -i 's|^pkgname=.*|pkgname=linux-nokia-phi|' "$A"
 sed -i 's|^pkgdesc=.*|pkgdesc="Mainline kernel fork for Nokia Lumia 920 (MSM8960)"|' "$A"
 sed -i '/pmb:kconfigcheck-community/d' "$A"
+# The github.com archive endpoint answers 429 to cloud IPs. codeload does not,
+# and an explicit file name lets CI pre-seed the source tarball.
+# abuild takes the local name before "::", so keep the .tar.gz name first.
+sed -i 's|https://github.com/apq8064-mainline/linux/archive/\$_tag/\$_commit.tar.gz|linux-$_commit.tar.gz::https://codeload.github.com/apq8064-mainline/linux/tar.gz/$_commit|' "$A"
+grep -q 'codeload.github.com/apq8064-mainline' "$A" || { echo "error: kernel source URL not rewritten" >&2; exit 1; }
 
 PATCHES=$(cd "$DST" && ls *.patch | sed 's/^/\t/')
 python3 - "$A" "$PATCHES" <<'PY'

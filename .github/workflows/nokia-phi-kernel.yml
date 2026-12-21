@@ -1,11 +1,85 @@
 name: Nokia Lumia 920 kernel
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "devices/nokia-phi/**"
+      - ".github/workflows/nokia-phi-kernel.yml"
+  pull_request:
+    paths:
+      - "devices/nokia-phi/**"
+      - ".github/workflows/nokia-phi-kernel.yml"
 permissions:
   contents: read
 env:
   PMOS_PASSWORD: "147147"
 jobs:
+  dtb:
+    # Compile the one new device tree on the same kernel source as the image
+    # (linux-postmarketos-qcom-apq8064 7.2, tag qcom-apq8064-v7.2, commit below).
+    # A DTS error then shows in a few minutes, and it is the error the real build gets.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile qcom-msm8960-nokia-phi.dtb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl gcc gcc-arm-linux-gnueabihf make bison flex libssl-dev
+          PATCHES="$PWD/devices/nokia-phi/kernel"
+          sh devices/nokia-phi/build/fetch-kernel.sh linux.tar.gz
+          mkdir linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+          cd linux
+          for p in "$PATCHES"/*.patch; do
+            echo "applying $p"
+            patch -p1 --batch --forward < "$p"
+          done
+          grep -n 'qcom-msm8960-nokia-phi.dtb' arch/arm/boot/dts/qcom/Makefile
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
+          # The top-level %.dtb rule prepends arch/arm/boot/dts itself, so the
+          # goal is relative to that directory.
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" \
+            qcom/qcom-msm8960-nokia-phi.dtb
+          ls -l arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+          mkdir -p ../out
+          cp arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb ../out/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nokia-phi-dtb
+          path: out/qcom-msm8960-nokia-phi.dtb
+          retention-days: 3
+  boot:
+    # BootShim + lk1st-msm8960: the Lumia UEFI starts these, not a boot.img
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build lk1st msm8960
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git gcc-arm-none-eabi
+          git clone --depth 1 https://github.com/Mainline4Lumia/lk2nd lk2nd
+          git -C lk2nd apply "$PWD/lk/cheip-sd.patch"
+          make -C lk2nd TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8960 \
+            LK2ND_COMPATIBLE="nokia,phi" \
+            LK2ND_DTB_HINT="msm8960-nokia-phi" \
+            LK2ND_DISPLAY=cont-splash \
+            LK2ND_SIMPLEFB_DEFAULT="keep" \
+            LK2ND_RAMOOPS_DEFAULT="1" \
+            CHEIP_FASTBOOT_WINDOW=6000 \
+            -j"$(nproc)"
+          mkdir -p out
+          cp lk2nd/build-lk1st-msm8960/lk_s.elf out/emmc_appsboot.mbn
+          curl -fsSL -o out/BootShim.efi https://github.com/imbushuo/boot-shim/releases/download/elf-loader-pre3/BootShim.efi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-boot
+          path: |
+            out/emmc_appsboot.mbn
+            out/BootShim.efi
+          retention-days: 3
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -29,29 +103,76 @@ jobs:
           APORTS=$(pmbootstrap config aports)
           echo "WORK=$WORK" >> "$GITHUB_ENV"
           echo "APORTS=$APORTS" >> "$GITHUB_ENV"
+      - name: Fetch kernel source into the distfiles cache
+        run: |
+          WORK=$(pmbootstrap config work)
+          mkdir -p "$WORK/cache_distfiles"
+          COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
+          sh devices/nokia-phi/build/fetch-kernel.sh "$WORK/cache_distfiles/linux-$COMMIT.tar.gz"
+          ls -l "$WORK/cache_distfiles"
       - name: Build nokia-phi
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           sh devices/nokia-phi/build.sh "$APORTS" "$PWD"
           pmbootstrap -y install --zap --password "$PMOS_PASSWORD"
           EXP=$(mktemp -d)
           pmbootstrap export "$EXP"
           mkdir -p out
-          cp -L "$EXP/boot.img" out/boot.img
+          # extlinux boot: the image is the rootfs, there is no boot.img
           cp -L "$EXP/nokia-phi.img" out/nokia-phi.img 2>/dev/null || true
           cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
-      - name: Save pmbootstrap log on failure
-        # the step above stops at the first failing command, so the log is
-        # copied here too; otherwise the artifact has no ci-log.txt
-        if: failure()
-        run: cp "$WORK/log.txt" ci-log.txt 2>/dev/null || true
+      - name: Save the pmbootstrap log
+        if: always()
+        run: |
+          mkdir -p out
+          cp "$WORK/log.txt" ci-log.txt || true
+          tail -100 ci-log.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: nokia-phi-kernel
           path: |
-            out/boot.img
             out/nokia-phi.img
             ci-log.txt
+          retention-days: 3
+
+  package:
+    # Bundle every file needed to install on the phone into one versioned zip.
+    needs: [dtb, boot, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-dtb
+          path: stage/dtb
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-boot
+          path: stage/boot
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-kernel
+          path: stage/kernel
+      - name: Stage install files
+        run: |
+          set -eu
+          mkdir -p stage/files
+          for spec in \
+            "stage/dtb:qcom-msm8960-nokia-phi.dtb" \
+            "stage/boot:emmc_appsboot.mbn" \
+            "stage/boot:BootShim.efi" \
+            "stage/kernel:nokia-phi.img"; do
+            dir=${spec%%:*}; name=${spec#*:}
+            f=$(find "$dir" -type f -name "$name" | head -n 1)
+            [ -n "$f" ] || { echo "error: $name not found under $dir" >&2; exit 1; }
+            cp "$f" stage/files/
+          done
+          ls -l stage/files
+      - name: Bundle install archive
+        run: sh devices/nokia-phi/build/package.sh stage/files "${GITHUB_SHA::7}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-install
+          path: nokia-phi-*.zip
           retention-days: 3
