@@ -148,10 +148,10 @@ index 12af15d..bee4764 100644
  		if (strstr(args, "autorefresh")) {
 diff --git a/lk2nd/fastboot/cheip.c b/lk2nd/fastboot/cheip.c
 new file mode 100644
-index 0000000..6d38d67
+index 0000000..3a87356
 --- /dev/null
 +++ b/lk2nd/fastboot/cheip.c
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,98 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/* Cheip OS: installazione sulla microSD interna dal sito, via WebUSB fastboot */
 +
@@ -164,15 +164,29 @@ index 0000000..6d38d67
 +
 +#include <lk2nd/hw/bdev.h>
 +
++static bdev_t *open_mmc(void)
++{
++	static const char *const names[] = { "mmc2", "mmc1", "wrp0" };
++	unsigned int i;
++
++	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
++		bdev_t *b = bio_open(names[i]);
++
++		if (b)
++			return b;
++	}
++	return NULL;
++}
++
 +static bdev_t *sd_open(void)
 +{
 +	static bool init_done;
-+	bdev_t *b = bio_open("mmc2");
++	bdev_t *b = open_mmc();
 +
 +	if (!b && !init_done) {
 +		init_done = true;
 +		lk2nd_bdev_init();
-+		b = bio_open("mmc2");
++		b = open_mmc();
 +	}
 +	return b;
 +}
@@ -248,6 +262,23 @@ index b0d7725..2829288 100644
  
  ifneq ($(filter DISPLAY_SPLASH_SCREEN=1,$(DEFINES)),)
  OBJS += \
+diff --git a/lk2nd/hw/bdev/bdev.c b/lk2nd/hw/bdev/bdev.c
+index b4a8510..d23c679 100644
+--- a/lk2nd/hw/bdev/bdev.c
++++ b/lk2nd/hw/bdev/bdev.c
+@@ -11,6 +11,12 @@
+  */
+ void lk2nd_bdev_init(void)
+ {
++	static int init_done;
++
++	if (init_done)
++		return;
++	init_done = 1;
++
+ 	lk2nd_wrapper_bio_register();
+ 	if (IS_ENABLED(MMC_SDHCI_SUPPORT))
+ 		lk2nd_mmc_sdhci_bio_register();
 diff --git a/lk2nd/hw/bdev/mmc_sdhci.c b/lk2nd/hw/bdev/mmc_sdhci.c
 index 730a9c3..3d20eb7 100644
 --- a/lk2nd/hw/bdev/mmc_sdhci.c
@@ -291,6 +322,77 @@ index 730a9c3..3d20eb7 100644
  
  	bio_register_device(&bdev->dev);
  	partition_publish(name, 0);
+diff --git a/lk2nd/hw/bdev/wrapper.c b/lk2nd/hw/bdev/wrapper.c
+index 9c33921..27da32f 100644
+--- a/lk2nd/hw/bdev/wrapper.c
++++ b/lk2nd/hw/bdev/wrapper.c
+@@ -2,6 +2,8 @@
+ /* Copyright (c) 2023 Nikita Travkin <nikita@trvn.ru> */
+ 
+ #include <debug.h>
++#include <err.h>
++#include <arch/ops.h>
+ #include <lib/bio.h>
+ #include <lib/partition.h>
+ #include <partition_parser.h>
+@@ -11,9 +13,40 @@
+ 
+ #include "bdev.h"
+ 
++#if IS_ENABLED(MMC_SDHCI_SUPPORT)
++#include <target.h>
++#else
++extern unsigned char mmc_slot;
++#endif
++
++static unsigned int lk2nd_wrapper_get_slot(void)
++{
++#if IS_ENABLED(MMC_SDHCI_SUPPORT)
++	struct mmc_device *mmc = target_mmc_device();
++
++	return mmc ? mmc->config.slot : 0;
++#else
++	return mmc_slot;
++#endif
++}
++
+ static ssize_t lk2nd_wrapper_bdev_read_block(struct bdev *bdev, void *buf, bnum_t block, uint count)
+ {
+-	return mmc_read((uint64_t)block * bdev->block_size, buf, count * bdev->block_size);
++	if (mmc_read((uint64_t)block * bdev->block_size, buf, count * bdev->block_size))
++		return ERR_IO;
++
++	return count * bdev->block_size;
++}
++
++static ssize_t lk2nd_wrapper_bdev_write_block(struct bdev *bdev, const void *buf, bnum_t block, uint count)
++{
++	uint32_t block_size = bdev->block_size;
++
++	arch_clean_invalidate_cache_range((addr_t)buf, count * block_size);
++	if (mmc_write((uint64_t)block * block_size, count * block_size, (void *)buf))
++		return ERR_IO;
++
++	return count * block_size;
+ }
+ 
+ static void lk2nd_wrapper_publish_subdevices(bdev_t *bdev)
+@@ -41,12 +74,14 @@ void lk2nd_wrapper_bio_register(void)
+ 	uint32_t block_size = mmc_get_device_blocksize();
+ 	uint64_t card_capacity = mmc_get_device_capacity();
+ 	bdev_t *bdev = malloc(sizeof(*bdev));
+-	char name[32] = "wrp0";
++	char name[32];
+ 
+ 	dprintf(INFO, "Registering wrapper bio devices...\n");
++	snprintf(name, sizeof(name), "mmc%d", lk2nd_wrapper_get_slot());
+ 	bio_initialize_bdev(bdev, name, block_size, card_capacity / block_size);
+ 
+ 	bdev->read_block = lk2nd_wrapper_bdev_read_block;
++	bdev->write_block = lk2nd_wrapper_bdev_write_block;
+ 
+ 	bio_register_device(bdev);
+ 
 diff --git a/lk2nd/project/lk1st.mk b/lk2nd/project/lk1st.mk
 index 688ae73..c060c27 100644
 --- a/lk2nd/project/lk1st.mk
