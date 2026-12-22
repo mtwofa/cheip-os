@@ -151,7 +151,7 @@ new file mode 100644
 index 0000000..3a87356
 --- /dev/null
 +++ b/lk2nd/fastboot/cheip.c
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,88 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/* Cheip OS: installazione sulla microSD interna dal sito, via WebUSB fastboot */
 +
@@ -166,16 +166,9 @@ index 0000000..3a87356
 +
 +static bdev_t *open_mmc(void)
 +{
-+	static const char *const names[] = { "mmc2", "mmc1", "wrp0" };
-+	unsigned int i;
-+
-+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-+		bdev_t *b = bio_open(names[i]);
-+
-+		if (b)
-+			return b;
-+	}
-+	return NULL;
++	/* Only the microSD (mmc2). Do not fall back to mmc1/wrp0: on the Lumia 920
++	   those names are the internal eMMC, and the installer must never touch it. */
++	return bio_open("mmc2");
 +}
 +
 +static bdev_t *sd_open(void)
