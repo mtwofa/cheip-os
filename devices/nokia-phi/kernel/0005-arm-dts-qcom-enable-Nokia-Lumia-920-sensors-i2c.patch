@@ -1,0 +1,27 @@
+From: Cheip OS <cheipstudio@gmail.com>
+Subject: [PATCH] arm: dts: qcom: enable sensor I2C bus for Nokia Lumia 920
+
+The Lumia 920 (nokia-phi) sensors are on I2C12 (base 0x124a0000):
+  - KXTNK accelerometer: address 0x1e, GPIO 0x0a/0x43
+  - L3GD20S gyroscope: address 0x68, GPIO 0x45/0x44
+  - AK8975C magnetometer: address 0x0f, GPIO 0x46
+  - QPDS_T900 ALS/proximity: address 0x39, GPIO 0x31
+
+Enable the bus; individual sensor nodes are added once compatible
+strings and supplies are confirmed.
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+index 0000000..0000000 100644
+--- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
++++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+@@ -58,4 +58,10 @@ /* No microSD slot on this phone */
+ /* No microSD slot on this phone */
+ &sdcc3 {
+ 	status = "disabled";
+ };
++
++/* Sensor I2C bus (I2C12) on MSM8960 (RM-821) */
++&{/soc/i2c@124a0000} {
++	status = "okay";
++	clock-frequency = <400000>;
++};
