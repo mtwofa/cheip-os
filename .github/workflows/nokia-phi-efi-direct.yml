@@ -93,8 +93,10 @@ jobs:
         run: |
           set -eu
           sh devices/nokia-phi/build/build-e2fsprogs.sh out/e2fsck arm-linux-gnueabihf-
-          file out/e2fsck | grep -q 'ELF 32-bit.*ARM'
-          file out/e2fsck | grep -q 'statically linked'
+          INFO=$(file -b out/e2fsck)
+          echo "$INFO"
+          echo "$INFO" | grep -E 'ELF 32-bit.*ARM'
+          echo "$INFO" | grep -E 'statically linked'
 
       - name: Build busybox initramfs
         run: |
