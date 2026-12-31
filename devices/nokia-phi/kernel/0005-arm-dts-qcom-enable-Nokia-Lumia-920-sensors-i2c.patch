@@ -11,7 +11,6 @@ Enable the bus; individual sensor nodes are added once compatible
 strings and supplies are confirmed.
 
 diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
-index 0000000..0000000 100644
 --- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 +++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 @@ -58,4 +58,10 @@ /* No microSD slot on this phone */

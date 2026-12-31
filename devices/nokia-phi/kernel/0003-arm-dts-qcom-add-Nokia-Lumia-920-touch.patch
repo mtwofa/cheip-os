@@ -5,7 +5,6 @@ The Lumia 920 (nokia-phi) uses a Synaptics RMI4 touch controller on I2C3
 (7-bit address 0x4b). The controller interrupt is GPIO 11, active low.
 
 diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
-index 226bf73..0000000 100644
 --- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 +++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 @@ -58,4 +58,19 @@ /* No microSD slot on this phone */
