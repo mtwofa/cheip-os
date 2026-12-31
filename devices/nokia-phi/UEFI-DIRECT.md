@@ -72,8 +72,11 @@ Windows Boot Manager (BCD entry, testsigning + nointegritychecks)
   -> /init in the built-in initramfs
        finds the GPT partition PARTNAME=Data
        mounts it with ntfs3 (rw,noatime; retry with force)
-       loop-mounts /Linux/nokia-phi.img on /newroot
-       moves /dev /sys /proc and /mnt to /newroot
+       attaches /Linux/nokia-phi.img to a loop device
+       runs e2fsck -p (then e2fsck -fy if needed) on the loop device,
+       because a hard power-off can leave the ext4 image dirty
+       mounts the loop device on /newroot
+       bind-mounts /dev /sys /proc and /mnt into /newroot
        sets PERSIST=1
   -> switch_root /newroot /sbin/init
        /mnt/Linux stays accessible inside Cheip OS
@@ -185,14 +188,13 @@ the default choice is updated. To remove only the direct entry later, see
    - `UEFI direct: Data partition is /dev/mmcblk0p...`
    - `UEFI direct: mounted ... on /mnt`
    - `UEFI direct: mounted /Linux/nokia-phi.img on /newroot`
-   - progress is also written to `/mnt/Linux/init.log` on the `Data` partition
-     before the mounts are moved
    - the progress log is also written to `/mnt/Linux/init.log` on the `Data`
      partition before the mounts are moved
-   - `UEFI direct: switching to /newroot/sbin/init (PERSIST=1)`
+   - `UEFI direct: entering /newroot and starting /sbin/init (PERSIST=1)`
 4. The Cheip OS boot continues from the rootfs image with `PERSIST=1`.
 5. If a step fails, the screen shows `ERROR: ...` and a rescue shell on
-   `/dev/tty0`.
+   `/dev/tty0`. The rescue shell runs in a loop, so PID 1 cannot exit and
+   panic the kernel.
 
 ## Troubleshooting
 
@@ -262,6 +264,12 @@ The rescue shell prints `ERROR: ...` on `/dev/tty0` (and the console). Check:
   `CONFIG_EXT4_FS=y` and `CONFIG_BLK_DEV_LOOP_MIN_COUNT=8` built in. No
   modules are loaded in the initramfs.
 - The image is a valid ext4 filesystem image and is not cut short.
+- If `init.log` shows `e2fsck` repaired errors or the screen shows
+  `EXT4-fs error ... deleted inode referenced`, the image on the phone was
+  damaged by a hard power-off. `/init` repairs it with `e2fsck -p` (and `-fy`
+  when needed) on the next boot; check `/mnt/Linux/init.log` for the result.
+  If e2fsck cannot repair it, copy a fresh `nokia-phi.img` from the artifact
+  to `C:\Data\Linux\nokia-phi.img`.
 
 ## Undo (back to Windows only)
 

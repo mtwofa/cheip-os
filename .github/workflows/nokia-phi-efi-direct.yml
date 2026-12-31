@@ -59,6 +59,12 @@ jobs:
           # raw rootfs partition (partition 2) for C:\Data\Linux\nokia-phi.img.
           sh devices/nokia-phi/build/extract-rootfs.sh "$EXP/nokia-phi.img" out/nokia-phi.img
           test -s out/nokia-phi.img
+          SIG=$(dd if=out/nokia-phi.img bs=1 skip=512 count=8 2>/dev/null || true)
+          [ "$SIG" != "EFI PART" ] || {
+            echo "error: out/nokia-phi.img is still a GPT disk image" >&2
+            exit 1
+          }
+          e2fsck -fn out/nokia-phi.img
           ls -l out/nokia-phi.img
 
       - uses: actions/upload-artifact@v4
@@ -80,12 +86,20 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential gcc-arm-linux-gnueabihf \
-            make bison flex libssl-dev libncurses-dev bc git cpio gzip curl
+            make bison flex libssl-dev libncurses-dev bc git cpio gzip curl \
+            xz-utils file
+
+      - name: Build static e2fsck for the initramfs
+        run: |
+          set -eu
+          sh devices/nokia-phi/build/build-e2fsprogs.sh out/e2fsck arm-linux-gnueabihf-
+          file out/e2fsck | grep -q 'ELF 32-bit.*ARM'
+          file out/e2fsck | grep -q 'statically linked'
 
       - name: Build busybox initramfs
         run: |
           set -eu
-          sh devices/nokia-phi/build/build-initramfs.sh out/initramfs.cpio.gz
+          sh devices/nokia-phi/build/build-initramfs.sh out/initramfs.cpio.gz "" out/e2fsck
           ls -l out/initramfs.cpio.gz
 
       - name: Fetch kernel source
@@ -267,6 +281,11 @@ jobs:
           cp site/bcd.mjs "$D/site/"
           cp devices/nokia-phi/UEFI-DIRECT.md "$D/"
           test -s "$D/nokia-phi.img"
+          SIG=$(dd if="$D/nokia-phi.img" bs=1 skip=512 count=8 2>/dev/null || true)
+          [ "$SIG" != "EFI PART" ] || {
+            echo "error: artifact nokia-phi.img is still a GPT disk image" >&2
+            exit 1
+          }
           test -s "$D/zImage-nokia-phi-dtb"
           test -s "$D/devices/nokia-phi/boot/zImage-nokia-phi-dtb"
           test -s "$D/devices/nokia-phi/boot/cheipldr.efi"

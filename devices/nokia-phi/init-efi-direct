@@ -1,8 +1,9 @@
 #!/bin/sh
 # initramfs /init for the UEFI direct path.
-# Finds the eMMC GPT partition named "Data", mounts it with ntfs3, loop-mounts
-# /Linux/nokia-phi.img on /newroot, moves /mnt to /newroot/mnt (so /mnt/Linux
-# stays accessible), then starts the Cheip OS init with PERSIST=1.
+# Finds the eMMC GPT partition named "Data", mounts it with ntfs3, attaches
+# /Linux/nokia-phi.img to a loop device, checks and repairs the ext4 filesystem
+# with e2fsck, mounts it on /newroot, bind-mounts dev, sys, proc and mnt (so
+# /mnt/Linux stays accessible), then starts the Cheip OS init with PERSIST=1.
 # No kernel modules are used: ntfs3, loop and ext4 are built into the kernel.
 #
 # Progress is written to /mnt/Linux/init.log on the Data volume before the
@@ -33,10 +34,15 @@ rescue() {
     /bin/sync 2>/dev/null || true
   fi
   echo "$msg" > /dev/console 2>/dev/null || true
-  if [ -c /dev/tty0 ]; then
-    exec /bin/sh </dev/tty0 >/dev/tty0 2>&1
-  fi
-  exec /bin/sh </dev/console >/dev/console 2>&1
+  # Never let PID 1 exit: that causes 'Kernel panic - Attempted to kill init'.
+  while :; do
+    if [ -c /dev/tty0 ]; then
+      /bin/sh -i </dev/tty0 >/dev/tty0 2>&1
+    else
+      /bin/sh -i </dev/console >/dev/console 2>&1
+    fi
+    /bin/sleep 3600
+  done
 }
 
 /bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
@@ -85,43 +91,63 @@ log "UEFI direct: mounted $PART on /mnt"
 log "UEFI direct: rootfs image found at /mnt/Linux/nokia-phi.img"
 
 IMG=/mnt/Linux/nokia-phi.img
-if /bin/mount -t ext4 -o rw,noatime,loop "$IMG" /newroot; then
-  log "UEFI direct: mounted /Linux/nokia-phi.img on /newroot (direct ext4)"
+LOOP=$(/bin/losetup -f) || rescue "no free loop device"
+
+# A hard power-off after a read-write boot can leave the ext4 image dirty
+# (journal recovery, "deleted inode referenced"). Check and repair it on the
+# loop device before the kernel mounts it.
+SIG=$(/bin/dd if="$IMG" bs=1 skip=512 count=8 2>/dev/null)
+if [ "$SIG" = "EFI PART" ]; then
+  # Old artifact layout: whole GPT disk image, partition 2 is the rootfs.
+  # Entry 2 starts at offset 1152; its first LBA field is at offset 1184.
+  LBA=$(/bin/dd if="$IMG" bs=1 skip=1184 count=8 2>/dev/null | \
+    /bin/od -An -tu8 2>/dev/null | /bin/tr -d ' \n')
+  case "$LBA" in
+    ''|*[!0-9]*) LBA=0 ;;
+  esac
+  [ "$LBA" -gt 0 ] || rescue "cannot read GPT partition 2 start LBA from $IMG"
+  OFF=$((LBA * 512))
+  log "UEFI direct: GPT image, partition 2 at LBA $LBA (offset $OFF)"
+  /bin/losetup -o "$OFF" "$LOOP" "$IMG" || \
+    rescue "cannot attach $LOOP at offset $OFF to $IMG"
 else
-  log "UEFI direct: direct ext4 mount failed; checking for GPT disk image"
-  SIG=$(/bin/dd if="$IMG" bs=1 skip=512 count=8 2>/dev/null)
-  LOOP=""
-  if [ "$SIG" = "EFI PART" ]; then
-    # GPT: partition 2 starts at the LBA in entry 2 (offset 1184, 8 bytes LE).
-    LBA=$(/bin/dd if="$IMG" bs=1 skip=1184 count=8 2>/dev/null | \
-      /bin/od -An -tu8 2>/dev/null | /bin/tr -d ' \n')
-    case "$LBA" in
-      ''|*[!0-9]*) LBA=0 ;;
-    esac
-    if [ "$LBA" -gt 0 ]; then
-      OFF=$((LBA * 512))
-      log "UEFI direct: GPT image, partition 2 at LBA $LBA (offset $OFF)"
-      LOOP=$(/bin/losetup -f) || rescue "no free loop device"
-      /bin/losetup -o "$OFF" "$LOOP" "$IMG" || \
-        rescue "cannot attach $LOOP at offset $OFF to $IMG"
-      if /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot; then
-        log "UEFI direct: mounted GPT partition 2 ($LOOP) on /newroot"
-      else
-        rescue "cannot mount GPT partition 2 ($LOOP, ext4) on /newroot"
-      fi
-    else
-      rescue "cannot read GPT partition 2 start LBA from $IMG"
-    fi
-  else
-    log "UEFI direct: not a GPT image; trying losetup on whole file"
-    LOOP=$(/bin/losetup -f) || rescue "no free loop device"
-    /bin/losetup "$LOOP" "$IMG" || \
-      rescue "cannot attach $LOOP to $IMG"
-    /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot || \
-      rescue "cannot mount $LOOP (ext4) on /newroot"
-    log "UEFI direct: mounted $LOOP (ext4) on /newroot"
-  fi
+  /bin/losetup "$LOOP" "$IMG" || rescue "cannot attach $LOOP to $IMG"
 fi
+log "UEFI direct: rootfs loop device is $LOOP"
+
+FSCK=""
+for f in /bin/e2fsck /sbin/e2fsck /usr/sbin/e2fsck; do
+  [ -x "$f" ] && { FSCK="$f"; break; }
+  done
+if [ -n "$FSCK" ]; then
+  log "UEFI direct: checking rootfs filesystem on $LOOP"
+  "$FSCK" -p "$LOOP" >/dev/null 2>&1
+  rc=$?
+  case "$rc" in
+    0) log "UEFI direct: rootfs filesystem is clean" ;;
+    1|2) log "UEFI direct: rootfs filesystem errors fixed (e2fsck status $rc)" ;;
+    *)
+      log "UEFI direct: e2fsck -p returned $rc, running full repair"
+      if [ -n "$LOG" ]; then
+        "$FSCK" -fy "$LOOP" >> "$LOG" 2>&1
+      else
+        "$FSCK" -fy "$LOOP"
+      fi
+      rc=$?
+      log "UEFI direct: e2fsck -fy returned $rc"
+      case "$rc" in
+        0|1|2) ;;
+        *) rescue "cannot repair rootfs filesystem on $LOOP (e2fsck status $rc)" ;;
+      esac
+      ;;
+  esac
+else
+  log "UEFI direct: e2fsck not in initramfs, skipping filesystem check"
+fi
+
+/bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot || \
+  rescue "cannot mount $LOOP (ext4) on /newroot"
+log "UEFI direct: mounted $LOOP on /newroot"
 
 [ -x /newroot/sbin/init ] || rescue "/newroot/sbin/init not found"
 log "UEFI direct: /newroot/sbin/init is executable"
