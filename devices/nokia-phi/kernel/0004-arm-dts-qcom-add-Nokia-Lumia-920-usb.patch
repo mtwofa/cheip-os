@@ -1,0 +1,21 @@
+From: Cheip OS <cheipstudio@gmail.com>
+Subject: [PATCH] arm: dts: qcom: add USB device for Nokia Lumia 920
+
+The Lumia 920 (nokia-phi) USB function controller is UFN1
+(base 0x12500000, IRQ 0x84). Enable it in peripheral mode.
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+index 0000000..0000000 100644
+--- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
++++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+@@ -58,4 +58,10 @@ /* No microSD slot on this phone */
+ /* No microSD slot on this phone */
+ &sdcc3 {
+ 	status = "disabled";
+ };
++
++/* USB device controller (UFN1) on MSM8960 (RM-821) */
++&{/soc/usb@12500000} {
++	status = "okay";
++	dr_mode = "peripheral";
++};
