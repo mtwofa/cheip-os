@@ -1,0 +1,23 @@
+From: Cheip OS <cheipstudio@gmail.com>
+Subject: [PATCH] arm: dts: qcom: enable Wi-Fi (WCNSS) for Nokia Lumia 920
+
+The Lumia 920 (nokia-phi) uses the WCN36xx Wi-Fi subsystem. Enable the
+WCNSS remoteproc; firmware and NV are supplied by cheip-firmware at run
+time. Regulator supplies are left to be filled in once the PM8921 rails
+are confirmed.
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+index 0000000..0000000 100644
+--- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
++++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+@@ -58,4 +58,10 @@ /* No microSD slot on this phone */
+ /* No microSD slot on this phone */
+ &sdcc3 {
+ 	status = "disabled";
+ };
++
++/* Wi-Fi subsystem (WCN36xx) on MSM8960 (RM-821) */
++&{/soc/remoteproc@fb204000} {
++	status = "okay";
++	firmware-name = "qcom/wcnss.mbn";
++};
