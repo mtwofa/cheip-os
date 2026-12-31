@@ -8,10 +8,12 @@ diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/d
 index 226bf73..0000000 100644
 --- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
 +++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
-@@ -58,3 +58,21 @@ &sdcc3 {
+@@ -58,4 +58,19 @@ /* No microSD slot on this phone */
+ /* No microSD slot on this phone */
+ &sdcc3 {
  	status = "disabled";
  };
- 
++
 +/* Synaptics RMI4 touch controller on I2C3 (RM-821) */
 +&i2c3 {
 +	status = "okay";
