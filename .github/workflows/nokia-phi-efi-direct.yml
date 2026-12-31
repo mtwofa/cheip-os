@@ -66,8 +66,8 @@ jobs:
 
   kernel:
     # Same pinned kernel 7.2 source and patches as nokia-phi-kernel.yml.
-    # EFI stub + appended DTB + built-in initramfs + built-in cmdline, because
-    # the Windows Boot Manager starts the zImage directly (no LL11.efi).
+    # EFI stub + appended DTB + built-in initramfs + built-in cmdline. The
+    # signed loader (cheipldr.efi) starts this zImage through LoadImage.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -106,10 +106,11 @@ jobs:
           set -eu
           cd linux
           make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
-          # EFI_STUB puts the UEFI entry point inside zImage. ARM_APPENDED_DTB
-          # makes the decompressor use the device tree appended after zImage.
-          # The initramfs and cmdline must be inside the kernel: the BCD entry
-          # starts this file directly and passes no external files or arguments.
+          # EFI_STUB puts the UEFI entry point inside zImage. The DTB is
+          # appended to zImage and the loader installs that appended DTB as
+          # the EFI device-tree configuration table. The initramfs and cmdline
+          # are built into the kernel: cheipdir.efi is started by cheipldr.efi
+          # with no external DTB, initramfs or cmdline files.
           # EFI_EARLYCON depends on !ARM in the pinned tree, so the ARM build
           # cannot keep it. Keep the request here and let olddefconfig drop it;
           # it is not in the required list below.
@@ -193,8 +194,42 @@ jobs:
             out/kernel.config
           retention-days: 3
 
+  loader:
+    # Signed PE32 ARM boot application (PE subsystem 16) built with
+    # llvm-mingw + osslsigncode, as in msshhp/lumia822-linux/loader/build.sh.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install signing tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osslsigncode openssl ca-certificates curl xz-utils
+
+      - name: Install llvm-mingw
+        run: |
+          set -eu
+          URL=https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
+          curl -fsSL --retry 5 --retry-delay 10 -o /tmp/llvm-mingw.tar.xz "$URL"
+          mkdir -p "$HOME/llvm-mingw"
+          tar -xf /tmp/llvm-mingw.tar.xz -C "$HOME/llvm-mingw"
+          echo "LLVM_MINGW=$HOME/llvm-mingw/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64" >> "$GITHUB_ENV"
+
+      - name: Build and sign cheipldr.efi
+        run: |
+          set -eu
+          sh devices/nokia-phi/loader/build.sh out/cheipldr.efi
+          ls -l out/cheipldr.efi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-efi-loader
+          path: out/cheipldr.efi
+          retention-days: 3
+
   package:
-    needs: [image, kernel]
+    needs: [image, kernel, loader]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -207,6 +242,10 @@ jobs:
         with:
           name: nokia-phi-efi-kernel
           path: stage/kernel
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-efi-loader
+          path: stage/loader
 
       - name: Bundle UEFI direct artifact
         run: |
@@ -215,16 +254,16 @@ jobs:
           mkdir -p "$D/devices/nokia-phi/boot" "$D/site"
           cp stage/image/nokia-phi.img "$D/nokia-phi.img"
           cp stage/kernel/zImage-nokia-phi-dtb "$D/zImage-nokia-phi-dtb"
+          cp stage/kernel/zImage-nokia-phi-dtb "$D/devices/nokia-phi/boot/zImage-nokia-phi-dtb"
+          cp stage/loader/cheipldr.efi "$D/devices/nokia-phi/boot/cheipldr.efi"
           cp devices/nokia-phi/cmdline.txt "$D/cmdline.txt"
-          cp devices/nokia-phi/boot/BootShim.efi "$D/devices/nokia-phi/boot/"
-          cp devices/nokia-phi/boot/emmc_appsboot.mbn "$D/devices/nokia-phi/boot/"
           cp devices/nokia-phi/install-uefi-direct.mjs "$D/devices/nokia-phi/"
           cp site/bcd.mjs "$D/site/"
           cp devices/nokia-phi/UEFI-DIRECT.md "$D/"
           test -s "$D/nokia-phi.img"
           test -s "$D/zImage-nokia-phi-dtb"
-          test -s "$D/devices/nokia-phi/boot/BootShim.efi"
-          test -s "$D/devices/nokia-phi/boot/emmc_appsboot.mbn"
+          test -s "$D/devices/nokia-phi/boot/zImage-nokia-phi-dtb"
+          test -s "$D/devices/nokia-phi/boot/cheipldr.efi"
           ls -lR "$D"
 
       - uses: actions/upload-artifact@v4

@@ -151,7 +151,7 @@ new file mode 100644
 index 0000000..3a87356
 --- /dev/null
 +++ b/lk2nd/fastboot/cheip.c
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,91 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/* Cheip OS: installazione sulla microSD interna dal sito, via WebUSB fastboot */
 +

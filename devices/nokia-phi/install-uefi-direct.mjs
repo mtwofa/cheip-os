@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// Put BootShim (as cheipshim.efi) and lk1st on EFIESP and add a boot menu
-// entry for the UEFI direct path. Experimental alternative to the normal
-// chain. See UEFI-DIRECT.md.
+// Put the signed UEFI-direct loader (cheipldr.efi) and the EFI-stub kernel
+// (zImage-nokia-phi-dtb, installed as cheipdir.efi) on EFIESP and add a boot
+// menu entry for the UEFI direct path. Experimental alternative to the normal
+// BootShim -> lk1st -> extlinux chain. See UEFI-DIRECT.md.
 //
-//   node install-uefi-direct.mjs <EFIESP path> [BootShim.efi] [windows|cheip]
+//   node install-uefi-direct.mjs <EFIESP path> [loader.efi] [zImage-nokia-phi-dtb] [windows|cheip]
 //
-// default is "windows" (default) or "cheip".
-// BootShim.efi defaults to boot/BootShim.efi next to this script; its sibling
-// emmc_appsboot.mbn (lk1st) is copied to the EFIESP root.
+// loader.efi defaults to boot/cheipldr.efi next to this script.
+// zImage-nokia-phi-dtb defaults to boot/zImage-nokia-phi-dtb next to this
+// script, then to zImage-nokia-phi-dtb two folders above (the artifact root).
+// The last argument is "windows" (default) or "cheip" (default boot entry).
 //
 // <EFIESP path> is the mounted EFIESP partition, or the EFIESP folder inside
 // the MainOS drive. The phone must be in Mass Storage mode.
@@ -17,29 +19,38 @@ import { fileURLToPath } from "node:url";
 import { parseHive, writeHive, bcdAddCheip, bcdEntries } from "../../site/bcd.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SHIM_NAME = "cheipshim.efi";
-const MENU_PATH = "\\Windows\\System32\\Boot\\" + SHIM_NAME;
+const LOADER_NAME = "cheipldr.efi";
+const KERNEL_NAME = "cheipdir.efi";
+const MENU_PATH = "\\Windows\\System32\\Boot\\" + LOADER_NAME;
+const KERNEL_PATH = "\\Windows\\System32\\Boot\\" + KERNEL_NAME;
 const TITLE = "Cheip OS (UEFI direct)";
 const MENU_TIMEOUT = 5; // seconds the boot manager waits in the menu
 
 function usage() {
-  console.error("usage: node install-uefi-direct.mjs <EFIESP path> [BootShim.efi] [windows|cheip]");
+  console.error("usage: node install-uefi-direct.mjs <EFIESP path> [loader.efi] [zImage-nokia-phi-dtb] [windows|cheip]");
   process.exit(2);
 }
 
 const args = process.argv.slice(2);
-if (args.length < 1 || args.length > 3) usage();
+if (args.length < 1 || args.length > 4) usage();
 const [espArg] = args;
-let shimArg = path.resolve(__dirname, "boot", "BootShim.efi");
-let defaultArg = "windows";
 const rest = args.slice(1);
+let defaultArg = "windows";
 const last = rest.length ? rest[rest.length - 1].toLowerCase() : "";
 if (last === "windows" || last === "cheip") {
   defaultArg = last;
   rest.pop();
 }
-if (rest.length > 1) usage();
-if (rest.length) shimArg = path.resolve(rest[0]);
+if (rest.length > 2) usage();
+const loaderArg = path.resolve(rest[0] || path.resolve(__dirname, "boot", LOADER_NAME));
+let kernelArg;
+if (rest[1]) {
+  kernelArg = path.resolve(rest[1]);
+} else {
+  const inBoot = path.resolve(__dirname, "boot", "zImage-nokia-phi-dtb");
+  const inRoot = path.resolve(__dirname, "..", "..", "zImage-nokia-phi-dtb");
+  kernelArg = fs.existsSync(inBoot) ? inBoot : inRoot;
+}
 const defaultChoice = defaultArg;
 
 // Step into EFIESP when the user picked MainOS.
@@ -53,18 +64,23 @@ if (!fs.existsSync(bcdFile) || !fs.existsSync(sysBoot)) {
   console.error(`error: ${esp} is not EFIESP (efi\\Microsoft\\Boot\\BCD is missing)`);
   process.exit(1);
 }
-if (!fs.existsSync(shimArg)) {
-  console.error(`error: BootShim file not found: ${shimArg}`);
+if (!fs.existsSync(loaderArg)) {
+  console.error(`error: loader file not found: ${loaderArg}`);
+  console.error("       Build it with devices/nokia-phi/loader/build.sh or use the nokia-phi-efi-direct artifact.");
+  process.exit(1);
+}
+if (!fs.existsSync(kernelArg)) {
+  console.error(`error: kernel file not found: ${kernelArg}`);
   process.exit(1);
 }
 
-// Windows Boot Manager checks the signature of a boot application. With
-// testsigning + nointegritychecks it runs test-signed binaries such as
-// BootShim.efi (Microsoft OEM Test Cert 2017, TEST ONLY). An unsigned file is
-// rejected with the blue :( screen, so require an Authenticode signature.
-function checkSignedEfi(file, name) {
+// Windows Boot Manager checks the signature of the EFI application that a
+// BCD entry starts. With testsigning + nointegritychecks it runs test-signed
+// binaries (self-signed is fine). An unsigned file is rejected with the blue
+// :( screen, so require an Authenticode signature.
+function readPe(file, name) {
   if (file.length < 0x40 || file[0] !== 0x4d || file[1] !== 0x5a) {
-    throw new Error(`${name} does not start with MZ, so it is not an EFI application`);
+    throw new Error(`${name} does not start with MZ, so it is not a PE/EFI image`);
   }
   const pe = file.readUInt32LE(0x3c);
   if (pe + 24 + 96 > file.length || file.toString("latin1", pe, pe + 4) !== "PE\0\0") {
@@ -72,56 +88,87 @@ function checkSignedEfi(file, name) {
   }
   const opt = pe + 24;
   if (file.readUInt16LE(opt) !== 0x10b) {
-    throw new Error(`${name} is not a PE32 (ARM32) EFI application`);
+    throw new Error(`${name} is not a PE32 (ARM32) image`);
   }
-  const numDirs = file.readUInt32LE(opt + 92);
-  const dd = opt + 96 + 4 * 8; // data directory 4: certificate table
-  if (numDirs < 5 || dd + 8 > file.length) {
-    throw new Error(`${name} has no Authenticode signature; Windows Boot Manager rejects unsigned boot applications`);
+  const machine = file.readUInt16LE(pe + 4);
+  if (machine !== 0x1c0 && machine !== 0x1c2 && machine !== 0x1c4) {
+    throw new Error(`${name} is not an ARM32 PE image (machine 0x${machine.toString(16)})`);
   }
-  const rva = file.readUInt32LE(dd);
-  const size = file.readUInt32LE(dd + 4);
-  if (!rva || !size) {
-    throw new Error(`${name} has no Authenticode signature; Windows Boot Manager rejects unsigned boot applications`);
-  }
-  return size;
+  return {
+    pe,
+    opt,
+    machine,
+    subsystem: file.readUInt16LE(opt + 68),
+    numDirs: file.readUInt32LE(opt + 92),
+  };
 }
 
-const shim = fs.readFileSync(shimArg);
-let sigSize;
+function checkLoaderEfi(file, name) {
+  const pe = readPe(file, name);
+  if (pe.subsystem !== 16) {
+    throw new Error(`${name} is not a Windows boot application (PE subsystem 16, got ${pe.subsystem})`);
+  }
+  const dd = pe.opt + 96 + 4 * 8; // data directory 4: certificate table
+  if (pe.numDirs < 5 || dd + 8 > file.length) {
+    throw new Error(`${name} has no Authenticode signature; Windows Boot Manager rejects unsigned boot applications`);
+  }
+  const off = file.readUInt32LE(dd);
+  const size = file.readUInt32LE(dd + 4);
+  if (!off || !size || off + size > file.length) {
+    throw new Error(`${name} has no Authenticode signature; Windows Boot Manager rejects unsigned boot applications`);
+  }
+  return { size, machine: pe.machine };
+}
+
+// zImage-nokia-phi-dtb is zImage + appended DTB. The loader installs the
+// appended DTB as the EFI device-tree configuration table.
+function findAppendedDtb(file, name) {
+  for (let off = file.length - 4; off >= 0; off--) {
+    if (file.length - off < 40) continue;
+    if (file[off] !== 0xd0 || file[off + 1] !== 0x0d || file[off + 2] !== 0xfe || file[off + 3] !== 0xed) continue;
+    const total = file.readUInt32BE(off + 4);
+    const offStruct = file.readUInt32BE(off + 8);
+    const offStrings = file.readUInt32BE(off + 12);
+    const version = file.readUInt32BE(off + 20);
+    const lastComp = file.readUInt32BE(off + 24);
+    if (total >= 40 && total === file.length - off &&
+        version >= 16 && version <= 17 && lastComp <= version &&
+        offStruct >= 40 && offStruct < total && offStrings >= 40 && offStrings < total) {
+      return { off, size: total };
+    }
+  }
+  throw new Error(`${name} has no appended DTB at the end of the file (expected zImage + qcom-msm8960-nokia-phi.dtb)`);
+}
+
+function checkKernelEfi(file, name) {
+  const pe = readPe(file, name);
+  if (pe.subsystem !== 10 && pe.subsystem !== 16) {
+    throw new Error(`${name} is not an EFI application (PE subsystem ${pe.subsystem})`);
+  }
+  const dtb = findAppendedDtb(file, name);
+  return { dtb, machine: pe.machine };
+}
+
+const loader = fs.readFileSync(loaderArg);
+let loaderInfo;
 try {
-  sigSize = checkSignedEfi(shim, shimArg);
+  loaderInfo = checkLoaderEfi(loader, loaderArg);
 } catch (e) {
   console.error(`error: ${e.message}`);
   process.exit(1);
 }
 
-// BootShim is an ELF loader: it needs emmc_appsboot.mbn (lk1st, ELF32 ARM)
-// at the EFIESP root. Take it from next to BootShim.efi, or keep the one
-// that is already on EFIESP.
-const lkBeside = path.join(path.dirname(shimArg), "emmc_appsboot.mbn");
-const lkTarget = path.join(esp, "emmc_appsboot.mbn");
-let lk = null;
-let lkFrom = null;
-if (fs.existsSync(lkBeside)) {
-  lk = fs.readFileSync(lkBeside);
-  lkFrom = lkBeside;
-} else if (fs.existsSync(lkTarget)) {
-  lk = fs.readFileSync(lkTarget);
-  lkFrom = lkTarget;
-} else {
-  console.error("error: emmc_appsboot.mbn (lk1st) not found next to BootShim.efi or on EFIESP;");
-  console.error("       BootShim cannot start without it. Put it next to BootShim.efi and run again.");
-  process.exit(1);
-}
-if (lk.length < 20 || lk[0] !== 0x7f || lk[1] !== 0x45 || lk[2] !== 0x4c || lk[3] !== 0x46 ||
-    lk[4] !== 1 || lk.readUInt16LE(18) !== 40) {
-  console.error("error: emmc_appsboot.mbn is not an ELF32 ARM file; BootShim needs the lk1st ELF");
+const kernel = fs.readFileSync(kernelArg);
+let kernelInfo;
+try {
+  kernelInfo = checkKernelEfi(kernel, kernelArg);
+} catch (e) {
+  console.error(`error: ${e.message}`);
   process.exit(1);
 }
 
-// Own backup name: the installer writes BCD.cheipbak, and this entry must
-// not be mixed with that one. Never touch the real BCD without a copy.
+// Own backup name: the normal installer writes BCD.cheipbak, and this entry
+// must not be mixed with that one. Never touch the real BCD without a copy.
 const backup = path.join(bootDir, "BCD.cheipdirbak");
 if (!fs.existsSync(backup)) {
   fs.copyFileSync(bcdFile, backup);
@@ -130,14 +177,10 @@ if (!fs.existsSync(backup)) {
   console.log("backup already exists: BCD.cheipdirbak (left untouched)");
 }
 
-fs.writeFileSync(path.join(sysBoot, SHIM_NAME), shim);
-console.log(`wrote ${path.join(sysBoot, SHIM_NAME)} (${shim.length} bytes, Authenticode signature ${sigSize} bytes)`);
-if (lkFrom !== lkTarget) {
-  fs.writeFileSync(lkTarget, lk);
-  console.log(`wrote ${lkTarget} (${lk.length} bytes)`);
-} else {
-  console.log(`kept ${lkTarget} (${lk.length} bytes)`);
-}
+fs.writeFileSync(path.join(sysBoot, LOADER_NAME), loader);
+console.log(`wrote ${path.join(sysBoot, LOADER_NAME)} (${loader.length} bytes, boot application, Authenticode signature ${loaderInfo.size} bytes)`);
+fs.writeFileSync(path.join(sysBoot, KERNEL_NAME), kernel);
+console.log(`wrote ${path.join(sysBoot, KERNEL_NAME)} (${kernel.length} bytes, EFI stub kernel + ${kernelInfo.dtb.size} byte DTB at offset ${kernelInfo.dtb.off})`);
 
 const makeDefault = defaultChoice === "cheip";
 let hive, id, out;
@@ -166,16 +209,17 @@ for (const e of bcdEntries(hive)) if (e.desc) console.log(`  ${e.desc} -> ${e.pa
 console.log(`\nNext:
   1. Remove the phone safely, then restart it (Power + Volume down).
   2. Pick "${TITLE}" in the boot menu (or let the timeout start it).
-  3. The rootfs image must be at C:\\Data\\Linux\\nokia-phi.img on the Data partition.
-     BootShim starts emmc_appsboot.mbn (lk1st) from the EFIESP root; lk1st starts
-     the kernel from extlinux.
+  3. The rootfs image must be at C:\\\\Data\\\\Linux\\\\nokia-phi.img on the Data partition.
+     The loader starts \\Windows\\System32\\Boot\\cheipdir.efi (the EFI-stub kernel
+     with appended DTB, built-in initramfs and built-in cmdline). No lk1st or
+     extlinux is used.
 
 To undo:
   1. Copy ${path.join(bootDir, "BCD.cheipdirbak")} over BCD.
-  2. Delete ${path.join(sysBoot, SHIM_NAME)}.
-  3. Delete cheipdir.efi next to it if an older run of this script wrote it.
-  4. If the normal installer also uses ${lkTarget}, keep it; remove it only when
-     the normal Cheip OS chain is not installed.
+  2. Delete ${path.join(sysBoot, LOADER_NAME)} and ${path.join(sysBoot, KERNEL_NAME)}.
+  3. Delete cheipshim.efi next to them if an older run of this script wrote it.
+  4. Leave emmc_appsboot.mbn on the EFIESP root if the normal Cheip OS chain is
+     installed; this script does not write or remove it.
   5. If the normal installer ran after this script, its BCD.cheipbak has the
      test entry but BCD.cheipdirbak has no normal Cheip OS entry: run the
      installer boot menu step again after the copy.

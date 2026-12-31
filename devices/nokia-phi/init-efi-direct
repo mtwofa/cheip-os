@@ -1,7 +1,8 @@
 #!/bin/sh
 # initramfs /init for the UEFI direct path.
 # Finds the eMMC GPT partition named "Data", mounts it with ntfs3, loop-mounts
-# /Linux/nokia-phi.img on /newroot, then starts the Cheip OS init with PERSIST=1.
+# /Linux/nokia-phi.img on /newroot, moves /mnt to /newroot/mnt (so /mnt/Linux
+# stays accessible), then starts the Cheip OS init with PERSIST=1.
 # No kernel modules are used: ntfs3, loop and ext4 are built into the kernel.
 
 export PATH=/bin:/sbin
@@ -66,7 +67,7 @@ echo "UEFI direct: mounted /Linux/nokia-phi.img on /newroot"
 
 [ -x /newroot/sbin/init ] || rescue "/newroot/sbin/init not found"
 
-for d in dev sys proc; do
+for d in dev sys proc mnt; do
   /bin/mkdir -p "/newroot/$d"
   /bin/mount --move "/$d" "/newroot/$d" ||
     rescue "cannot move /$d to /newroot/$d"
