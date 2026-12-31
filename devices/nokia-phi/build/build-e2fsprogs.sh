@@ -10,6 +10,10 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
 fi
 
 OUT=$1
+case "$OUT" in
+  /*) ;;
+  *) OUT="$(pwd)/$OUT" ;;
+esac
 CROSS=${2:-}
 E2FSVER=1.47.2
 E2FSURL="https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$E2FSVER/e2fsprogs-$E2FSVER.tar.xz"
