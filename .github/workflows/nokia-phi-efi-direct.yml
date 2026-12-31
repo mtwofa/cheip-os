@@ -54,7 +54,10 @@ jobs:
           EXP=$(mktemp -d)
           pmbootstrap export "$EXP"
           mkdir -p out
-          cp -L "$EXP/nokia-phi.img" out/nokia-phi.img
+          # pmbootstrap exports a whole GPT disk image (boot + rootfs). The
+          # UEFI direct initramfs loop-mounts one file as ext4, so export the
+          # raw rootfs partition (partition 2) for C:\Data\Linux\nokia-phi.img.
+          sh devices/nokia-phi/build/extract-rootfs.sh "$EXP/nokia-phi.img" out/nokia-phi.img
           test -s out/nokia-phi.img
           ls -l out/nokia-phi.img
 

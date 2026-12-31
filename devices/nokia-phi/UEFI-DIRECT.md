@@ -93,7 +93,7 @@ Run the workflow **Nokia Lumia 920 EFI direct (rootfs on Data)** by hand
 | File | What it is |
 |---|---|
 | `zImage-nokia-phi-dtb` | EFI-stub kernel with appended DTB, built-in initramfs and built-in cmdline |
-| `nokia-phi.img` | root filesystem image (ext4) |
+| `nokia-phi.img` | raw ext4 root filesystem image (GPT partition 2 extracted from the pmbootstrap disk image) |
 | `cmdline.txt` | kernel command line that is built into `zImage-nokia-phi-dtb` |
 | `devices/nokia-phi/boot/cheipldr.efi` | signed PE32 ARM boot application; installed as `cheipldr.efi` and started by BCD |
 | `devices/nokia-phi/boot/zImage-nokia-phi-dtb` | copy of the kernel next to the installer for its default argument |
@@ -124,8 +124,12 @@ Lumia 1020 MADT and are not checked on the 920.
 2. Put the phone in Mass Storage mode (WPInternals > Manual mode > Mass
    Storage). The MainOS drive appears with `EFIESP`, `MainOS` and `Data`.
 3. Copy `nokia-phi.img` to `C:\Data\Linux\nokia-phi.img` on the Windows `Data`
-   partition. Create the `Linux` folder if it does not exist. Do **not**
-   overwrite `MainOS`, `EFIESP` or any other Windows partition.
+   partition. This file is now a raw ext4 filesystem image, so it can be
+   loop-mounted directly. Create the `Linux` folder if it does not exist. Do
+   **not** overwrite `MainOS`, `EFIESP` or any other Windows partition. If an
+   older artifact contains a whole GPT disk image instead, run
+   `devices/nokia-phi/build/extract-rootfs.sh nokia-phi.img nokia-phi.img`
+   first; `/init` can also mount GPT partition 2 automatically.
 4. Node.js must be installed on the PC.
 
 ## Install the boot entry
@@ -181,6 +185,10 @@ the default choice is updated. To remove only the direct entry later, see
    - `UEFI direct: Data partition is /dev/mmcblk0p...`
    - `UEFI direct: mounted ... on /mnt`
    - `UEFI direct: mounted /Linux/nokia-phi.img on /newroot`
+   - progress is also written to `/mnt/Linux/init.log` on the `Data` partition
+     before the mounts are moved
+   - the progress log is also written to `/mnt/Linux/init.log` on the `Data`
+     partition before the mounts are moved
    - `UEFI direct: switching to /newroot/sbin/init (PERSIST=1)`
 4. The Cheip OS boot continues from the rootfs image with `PERSIST=1`.
 5. If a step fails, the screen shows `ERROR: ...` and a rescue shell on

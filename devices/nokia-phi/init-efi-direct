@@ -4,24 +4,39 @@
 # /Linux/nokia-phi.img on /newroot, moves /mnt to /newroot/mnt (so /mnt/Linux
 # stays accessible), then starts the Cheip OS init with PERSIST=1.
 # No kernel modules are used: ntfs3, loop and ext4 are built into the kernel.
+#
+# Progress is written to /mnt/Linux/init.log on the Data volume before the
+# mounts are moved, so a failed boot leaves a readable log on C:\Data\Linux.
 
 export PATH=/bin:/sbin
 export PERSIST=1
 
-/bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-/bin/mount -t proc proc /proc 2>/dev/null || true
-/bin/mount -t sysfs sysfs /sys 2>/dev/null || true
-/bin/mkdir -p /mnt /newroot
+LOG=""
+
+log() {
+  echo "$*"
+  if [ -n "$LOG" ]; then
+    echo "$*" >> "$LOG" 2>/dev/null || true
+  fi
+}
 
 rescue() {
   msg="ERROR: $*"
   echo "$msg"
+  if [ -n "$LOG" ]; then
+    echo "$msg" >> "$LOG" 2>/dev/null || true
+  fi
   echo "$msg" > /dev/console 2>/dev/null || true
   if [ -c /dev/tty0 ]; then
     exec /bin/sh </dev/tty0 >/dev/tty0 2>&1
   fi
   exec /bin/sh </dev/console >/dev/console 2>&1
 }
+
+/bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+/bin/mount -t proc proc /proc 2>/dev/null || true
+/bin/mount -t sysfs sysfs /sys 2>/dev/null || true
+/bin/mkdir -p /mnt /newroot
 
 # Wait for the eMMC partition whose GPT name is Data.
 PART=""
@@ -47,33 +62,88 @@ echo "UEFI direct: Data partition is $PART"
 
 if ! /bin/mount -t ntfs3 -o rw,noatime "$PART" /mnt; then
   echo "UEFI direct: ntfs3 mount failed, retry with force"
-  /bin/mount -t ntfs3 -o rw,noatime,force "$PART" /mnt ||
+  /bin/mount -t ntfs3 -o rw,noatime,force "$PART" /mnt || \
     rescue "cannot mount $PART with ntfs3"
 fi
 echo "UEFI direct: mounted $PART on /mnt"
 
-[ -f /mnt/Linux/nokia-phi.img ] ||
-  rescue "/Linux/nokia-phi.img not found on Data"
+# Start the persistent log on the Data volume now, before any mount is moved.
+/bin/mkdir -p /mnt/Linux 2>/dev/null || true
+LOG="/mnt/Linux/init.log"
+: > "$LOG" 2>/dev/null || LOG=""
+log "UEFI direct: Data partition is $PART"
+log "UEFI direct: mounted $PART on /mnt"
 
-if ! /bin/mount -t ext4 -o rw,noatime,loop /mnt/Linux/nokia-phi.img /newroot; then
-  echo "UEFI direct: loop mount with -o loop failed, trying losetup"
-  LOOP=$(/bin/losetup -f) || rescue "no free loop device"
-  /bin/losetup "$LOOP" /mnt/Linux/nokia-phi.img ||
-    rescue "cannot attach $LOOP to /mnt/Linux/nokia-phi.img"
-  /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot ||
-    rescue "cannot mount $LOOP (ext4) on /newroot"
+[ -f /mnt/Linux/nokia-phi.img ] || \
+  rescue "/Linux/nokia-phi.img not found on Data"
+log "UEFI direct: rootfs image found at /mnt/Linux/nokia-phi.img"
+
+IMG=/mnt/Linux/nokia-phi.img
+if /bin/mount -t ext4 -o rw,noatime,loop "$IMG" /newroot; then
+  log "UEFI direct: mounted /Linux/nokia-phi.img on /newroot (direct ext4)"
+else
+  log "UEFI direct: direct ext4 mount failed; checking for GPT disk image"
+  SIG=$(/bin/dd if="$IMG" bs=1 skip=512 count=8 2>/dev/null)
+  LOOP=""
+  if [ "$SIG" = "EFI PART" ]; then
+    # GPT: partition 2 starts at the LBA in entry 2 (offset 1184, 8 bytes LE).
+    LBA=$(/bin/dd if="$IMG" bs=1 skip=1184 count=8 2>/dev/null | \
+      /bin/od -An -tu8 2>/dev/null | /bin/tr -d ' \n')
+    case "$LBA" in
+      ''|*[!0-9]*) LBA=0 ;;
+    esac
+    if [ "$LBA" -gt 0 ]; then
+      OFF=$((LBA * 512))
+      log "UEFI direct: GPT image, partition 2 at LBA $LBA (offset $OFF)"
+      LOOP=$(/bin/losetup -f) || rescue "no free loop device"
+      /bin/losetup -o "$OFF" "$LOOP" "$IMG" || \
+        rescue "cannot attach $LOOP at offset $OFF to $IMG"
+      if /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot; then
+        log "UEFI direct: mounted GPT partition 2 ($LOOP) on /newroot"
+      else
+        rescue "cannot mount GPT partition 2 ($LOOP, ext4) on /newroot"
+      fi
+    else
+      rescue "cannot read GPT partition 2 start LBA from $IMG"
+    fi
+  else
+    log "UEFI direct: not a GPT image; trying losetup on whole file"
+    LOOP=$(/bin/losetup -f) || rescue "no free loop device"
+    /bin/losetup "$LOOP" "$IMG" || \
+      rescue "cannot attach $LOOP to $IMG"
+    /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot || \
+      rescue "cannot mount $LOOP (ext4) on /newroot"
+    log "UEFI direct: mounted $LOOP (ext4) on /newroot"
+  fi
 fi
-echo "UEFI direct: mounted /Linux/nokia-phi.img on /newroot"
 
 [ -x /newroot/sbin/init ] || rescue "/newroot/sbin/init not found"
+log "UEFI direct: /newroot/sbin/init is executable"
 
+log "UEFI direct: moving dev, sys, proc and mnt into /newroot"
 for d in dev sys proc mnt; do
   /bin/mkdir -p "/newroot/$d"
-  /bin/mount --move "/$d" "/newroot/$d" ||
-    rescue "cannot move /$d to /newroot/$d"
+  if /bin/mount --move "/$d" "/newroot/$d"; then
+    log "UEFI direct: mount --move /$d -> /newroot/$d: OK"
+  else
+    log "UEFI direct: mount --move /$d failed; trying mount --bind"
+    if /bin/mount --bind "/$d" "/newroot/$d"; then
+      log "UEFI direct: mount --bind /$d -> /newroot/$d: OK"
+    else
+      log "UEFI direct: mount --bind /$d failed"
+      rescue "cannot move or bind /$d to /newroot/$d"
+    fi
+  fi
+  if [ "$d" = "mnt" ]; then
+    # After this point /mnt in the initramfs is gone; keep logging on Data.
+    /bin/mkdir -p /newroot/mnt/Linux 2>/dev/null || true
+    LOG="/newroot/mnt/Linux/init.log"
+    log "UEFI direct: log continues at /newroot/mnt/Linux/init.log"
+  fi
 done
 
-echo "UEFI direct: switching to /newroot/sbin/init (PERSIST=1)"
-/bin/switch_root /newroot /sbin/init ||
-  rescue "switch_root failed"
-rescue "init exited"
+log "UEFI direct: attempting switch_root /newroot /sbin/init (PERSIST=$PERSIST)"
+/bin/switch_root /newroot /sbin/init
+rc=$?
+log "UEFI direct: switch_root returned status $rc"
+rescue "switch_root failed with status $rc"

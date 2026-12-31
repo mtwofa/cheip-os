@@ -32,8 +32,9 @@ UEFI context and loads the EFI-stub `zImage-nokia-phi-dtb` (installed on
 EFIESP as `cheipdir.efi`) with its appended DTB (installed as the EFI
 device-tree configuration table), built-in busybox initramfs and built-in
 cmdline. The rootfs is `C:\Data\Linux\nokia-phi.img` on the Windows `Data`
-partition. This path does not use lk1st, extlinux or any raw eMMC boot
-partition write. The installer also sets the BCD boot menu policy
+partition. The EFI-direct artifact now exports that file as a raw ext4
+filesystem image (GPT partition 2), so it can be loop-mounted directly. This
+path does not use lk1st, extlinux or any raw eMMC boot partition write. The installer also sets the BCD boot menu policy
 (`displaybootmenu` + timeout) and `testsigning`/`nointegritychecks` on the
 entry and the Boot Manager. Windows stays intact. See `UEFI-DIRECT.md` and
 workflow `nokia-phi-efi-direct.yml`.

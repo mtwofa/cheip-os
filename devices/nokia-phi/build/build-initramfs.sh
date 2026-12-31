@@ -38,7 +38,7 @@ fi
 
 cp "$BUSYBOX" "$ROOT/bin/busybox"
 chmod 755 "$ROOT/bin/busybox"
-for applet in sh mount umount mkdir rmdir mknod sleep cat ls losetup switch_root grep echo; do
+for applet in sh mount umount mkdir rmdir mknod sleep cat ls losetup switch_root grep echo dd od tr; do
   ln -s busybox "$ROOT/bin/$applet"
 done
 
