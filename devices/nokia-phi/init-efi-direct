@@ -17,6 +17,7 @@ log() {
   echo "$*"
   if [ -n "$LOG" ]; then
     echo "$*" >> "$LOG" 2>/dev/null || true
+    /bin/sync 2>/dev/null || true
   fi
 }
 
@@ -25,6 +26,11 @@ rescue() {
   echo "$msg"
   if [ -n "$LOG" ]; then
     echo "$msg" >> "$LOG" 2>/dev/null || true
+    echo "--- /proc/mounts ---" >> "$LOG" 2>/dev/null || true
+    cat /proc/mounts >> "$LOG" 2>/dev/null || true
+    echo "--- dmesg tail ---" >> "$LOG" 2>/dev/null || true
+    dmesg | tail -80 >> "$LOG" 2>/dev/null || true
+    /bin/sync 2>/dev/null || true
   fi
   echo "$msg" > /dev/console 2>/dev/null || true
   if [ -c /dev/tty0 ]; then
@@ -123,14 +129,14 @@ log "UEFI direct: /newroot/sbin/init is executable"
 log "UEFI direct: moving dev, sys, proc and mnt into /newroot"
 for d in dev sys proc mnt; do
   /bin/mkdir -p "/newroot/$d"
-  if /bin/mount --move "/$d" "/newroot/$d"; then
-    log "UEFI direct: mount --move /$d -> /newroot/$d: OK"
+  if /bin/mount -o move "/$d" "/newroot/$d"; then
+    log "UEFI direct: mount -o move /$d -> /newroot/$d: OK"
   else
-    log "UEFI direct: mount --move /$d failed; trying mount --bind"
-    if /bin/mount --bind "/$d" "/newroot/$d"; then
-      log "UEFI direct: mount --bind /$d -> /newroot/$d: OK"
+    log "UEFI direct: mount -o move /$d failed; trying mount -o bind"
+    if /bin/mount -o bind "/$d" "/newroot/$d"; then
+      log "UEFI direct: mount -o bind /$d -> /newroot/$d: OK"
     else
-      log "UEFI direct: mount --bind /$d failed"
+      log "UEFI direct: mount -o bind /$d failed"
       rescue "cannot move or bind /$d to /newroot/$d"
     fi
   fi
