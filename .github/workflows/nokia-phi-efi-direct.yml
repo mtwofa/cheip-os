@@ -82,8 +82,8 @@ jobs:
       - name: Build busybox initramfs
         run: |
           set -eu
-          sh devices/nokia-phi/build/build-initramfs.sh out/initramfs.gz
-          ls -l out/initramfs.gz
+          sh devices/nokia-phi/build/build-initramfs.sh out/initramfs.cpio.gz
+          ls -l out/initramfs.cpio.gz
 
       - name: Fetch kernel source
         run: |
@@ -134,7 +134,7 @@ jobs:
             --enable MMC_SDHCI_MSM \
             --disable NTFS_FS \
             --enable NTFS3_FS \
-            --set-str INITRAMFS_SOURCE "$PWD/../out/initramfs.gz" \
+            --set-str INITRAMFS_SOURCE "$PWD/../out/initramfs.cpio.gz" \
             --set-str CMDLINE "$(cat ../devices/nokia-phi/cmdline.txt)" \
             --enable CMDLINE_FORCE
           make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
@@ -146,8 +146,11 @@ jobs:
               exit 1
             }
           done
-          grep -q '^CONFIG_INITRAMFS_SOURCE=".*initramfs.gz"$' .config || {
-            echo "error: CONFIG_INITRAMFS_SOURCE is not set to initramfs.gz" >&2
+          # The name must end in .cpio.gz: usr/Makefile only uses the file
+          # directly when it has the .cpio.* suffix; otherwise it parses it as
+          # a text file list.
+          grep -q '^CONFIG_INITRAMFS_SOURCE=".*initramfs\.cpio\.gz"$' .config || {
+            echo "error: CONFIG_INITRAMFS_SOURCE is not set to initramfs.cpio.gz" >&2
             exit 1
           }
           grep -q '^CONFIG_CMDLINE=".*maxcpus=1.*"$' .config || {
