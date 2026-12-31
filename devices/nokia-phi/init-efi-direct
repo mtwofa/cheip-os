@@ -148,8 +148,11 @@ for d in dev sys proc mnt; do
   fi
 done
 
-log "UEFI direct: attempting switch_root /newroot /sbin/init (PERSIST=$PERSIST)"
-/bin/switch_root /newroot /sbin/init
+log "UEFI direct: entering /newroot and starting /sbin/init (PERSIST=$PERSIST)"
+# busybox switch_root reads /proc/mounts of the *old* root to find the ramfs
+# it must delete, but we moved /proc into /newroot first, so it fails with
+# status 1. busybox chroot chroots and execs the new init directly instead.
+/bin/chroot /newroot /sbin/init
 rc=$?
-log "UEFI direct: switch_root returned status $rc"
-rescue "switch_root failed with status $rc"
+log "UEFI direct: chroot /newroot /sbin/init returned status $rc"
+rescue "chroot of /sbin/init failed with status $rc"
