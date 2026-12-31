@@ -23,4 +23,21 @@ The device info asks for this chain: `generate_bootimg="false"`,
 `/boot/extlinux/extlinux.conf`), `flash_method="none"`, DTB
 `qcom-msm8960-nokia-phi`.
 
+## Alternative UEFI direct path (experimental)
+
+A second, experimental path adds a Windows Boot Manager entry that starts
+`BootShim.efi` (installed as `cheipshim.efi`, test-signed), then lk1st
+(`emmc_appsboot.mbn`) and then an EFI-stub `zImage` with appended DTB, a
+built-in busybox initramfs and the rootfs as `C:\Data\Linux\nokia-phi.img`
+on the Windows `Data` partition. The installer also sets the BCD boot menu
+policy (`displaybootmenu` + timeout) and `testsigning`/`nointegritychecks` on
+the entry and the Boot Manager. Windows stays intact. See `UEFI-DIRECT.md`
+and workflow `nokia-phi-efi-direct.yml`.
+
+Hardware testing of this path is still pending. The earlier real-device test
+fell back to Windows with the blue `:(` screen because `site/bcd.mjs` did not
+set `testsigning` and the entry pointed at an unsigned file; the installer now
+installs the test-signed BootShim and the BCD helper sets `testsigning`, but
+the new kernel + DTB + initramfs has not been confirmed on the phone yet.
+
 See `docs/PORTING.md` for the porting rules.

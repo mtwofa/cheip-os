@@ -1,0 +1,234 @@
+name: Nokia Lumia 920 EFI direct (rootfs on Data)
+
+# Experimental alternative boot path. It does not replace the normal
+# BootShim -> lk1st -> extlinux chain. Runs only by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PMOS_PASSWORD: "147147"
+
+jobs:
+  image:
+    # Same rootfs image as the normal workflow, built by pmbootstrap.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          pmbootstrap config ui none
+          WORK=$(pmbootstrap config work)
+          APORTS=$(pmbootstrap config aports)
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          echo "APORTS=$APORTS" >> "$GITHUB_ENV"
+
+      - name: Fetch kernel source into the distfiles cache
+        run: |
+          WORK=$(pmbootstrap config work)
+          mkdir -p "$WORK/cache_distfiles"
+          COMMIT="9e4514751f87a2f2034c6707396794a74337866c"
+          sh devices/nokia-phi/build/fetch-kernel.sh "$WORK/cache_distfiles/linux-$COMMIT.tar.gz"
+          ls -l "$WORK/cache_distfiles"
+
+      - name: Build nokia-phi rootfs image
+        run: |
+          set -eu
+          sh devices/nokia-phi/build.sh "$APORTS" "$PWD"
+          pmbootstrap -y install --zap --password "$PMOS_PASSWORD"
+          EXP=$(mktemp -d)
+          pmbootstrap export "$EXP"
+          mkdir -p out
+          cp -L "$EXP/nokia-phi.img" out/nokia-phi.img
+          test -s out/nokia-phi.img
+          ls -l out/nokia-phi.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-efi-image
+          path: out/nokia-phi.img
+          retention-days: 3
+
+  kernel:
+    # Same pinned kernel 7.2 source and patches as nokia-phi-kernel.yml.
+    # EFI stub + appended DTB + built-in initramfs + built-in cmdline, because
+    # the Windows Boot Manager starts the zImage directly (no LL11.efi).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential gcc-arm-linux-gnueabihf \
+            make bison flex libssl-dev libncurses-dev bc git cpio gzip curl
+
+      - name: Build busybox initramfs
+        run: |
+          set -eu
+          sh devices/nokia-phi/build/build-initramfs.sh out/initramfs.gz
+          ls -l out/initramfs.gz
+
+      - name: Fetch kernel source
+        run: |
+          # Same pinned source as the main workflow.
+          sh devices/nokia-phi/build/fetch-kernel.sh linux.tar.gz
+          mkdir linux
+          tar -xzf linux.tar.gz -C linux --strip-components=1
+
+      - name: Apply device patches
+        run: |
+          set -eu
+          cd linux
+          for p in ../devices/nokia-phi/kernel/*.patch; do
+            echo "applying $p"
+            patch -p1 --batch --forward < "$p"
+          done
+
+      - name: Configure kernel for EFI direct boot
+        run: |
+          set -eu
+          cd linux
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- multi_v7_defconfig
+          # EFI_STUB puts the UEFI entry point inside zImage. ARM_APPENDED_DTB
+          # makes the decompressor use the device tree appended after zImage.
+          # The initramfs and cmdline must be inside the kernel: the BCD entry
+          # starts this file directly and passes no external files or arguments.
+          # EFI_EARLYCON depends on !ARM in the pinned tree, so the ARM build
+          # cannot keep it. Keep the request here and let olddefconfig drop it;
+          # it is not in the required list below.
+          # multi_v7_defconfig has the old NTFS_FS=y, which blocks NTFS3_FS=y.
+          ./scripts/config \
+            --enable EFI \
+            --enable EFI_STUB \
+            --enable EFI_EARLYCON \
+            --enable ARM_APPENDED_DTB \
+            --enable FB \
+            --enable FB_EFI \
+            --enable FB_SIMPLE \
+            --enable BLK_DEV_INITRD \
+            --enable RD_GZIP \
+            --enable BLK_DEV_LOOP \
+            --set-val BLK_DEV_LOOP_MIN_COUNT 8 \
+            --enable EXT4_FS \
+            --enable MMC \
+            --enable MMC_BLOCK \
+            --enable MMC_SDHCI_PLTFM \
+            --enable MMC_SDHCI_MSM \
+            --disable NTFS_FS \
+            --enable NTFS3_FS \
+            --set-str INITRAMFS_SOURCE "$PWD/../out/initramfs.gz" \
+            --set-str CMDLINE "$(cat ../devices/nokia-phi/cmdline.txt)" \
+            --enable CMDLINE_FORCE
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
+          for s in EFI EFI_STUB ARM_APPENDED_DTB FB FB_EFI FB_SIMPLE \
+            BLK_DEV_INITRD RD_GZIP BLK_DEV_LOOP EXT4_FS MMC MMC_BLOCK NTFS3_FS \
+            CMDLINE_FORCE; do
+            grep -q "^CONFIG_$s=y$" .config || {
+              echo "error: CONFIG_$s is not built in" >&2
+              exit 1
+            }
+          done
+          grep -q '^CONFIG_INITRAMFS_SOURCE=".*initramfs.gz"$' .config || {
+            echo "error: CONFIG_INITRAMFS_SOURCE is not set to initramfs.gz" >&2
+            exit 1
+          }
+          grep -q '^CONFIG_CMDLINE=".*maxcpus=1.*"$' .config || {
+            echo "error: CONFIG_CMDLINE is not set" >&2
+            exit 1
+          }
+          grep -E '^CONFIG_(EFI|EFI_STUB|EFI_EARLYCON|ARM_APPENDED_DTB|FB|FB_EFI|FB_SIMPLE|BLK_DEV_INITRD|RD_GZIP|BLK_DEV_LOOP|BLK_DEV_LOOP_MIN_COUNT|EXT4_FS|MMC|MMC_BLOCK|MMC_SDHCI_PLTFM|MMC_SDHCI_MSM|NTFS_FS|NTFS3_FS|CMDLINE|CMDLINE_FORCE|INITRAMFS_SOURCE)=' .config
+
+      - name: Build zImage and device tree
+        run: |
+          set -eu
+          cd linux
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" zImage
+          make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" \
+            qcom/qcom-msm8960-nokia-phi.dtb
+          ls -l arch/arm/boot/zImage \
+            arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb
+
+      - name: Stage output
+        run: |
+          set -eu
+          mkdir -p out
+          cp linux/arch/arm/boot/zImage out/zImage
+          cp linux/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb \
+            out/qcom-msm8960-nokia-phi.dtb
+          cp linux/.config out/kernel.config
+          # One file that holds both the EFI stub kernel and the device tree.
+          cat linux/arch/arm/boot/zImage \
+            linux/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dtb \
+            > out/zImage-nokia-phi-dtb
+          [ "$(head -c 2 out/zImage-nokia-phi-dtb)" = "MZ" ] || {
+            echo "error: zImage-nokia-phi-dtb has no MZ EFI header" >&2
+            exit 1
+          }
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-efi-kernel
+          path: |
+            out/zImage
+            out/zImage-nokia-phi-dtb
+            out/qcom-msm8960-nokia-phi.dtb
+            out/kernel.config
+          retention-days: 3
+
+  package:
+    needs: [image, kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-efi-image
+          path: stage/image
+      - uses: actions/download-artifact@v4
+        with:
+          name: nokia-phi-efi-kernel
+          path: stage/kernel
+
+      - name: Bundle UEFI direct artifact
+        run: |
+          set -eu
+          D=stage/artifact/nokia-phi-efi-direct
+          mkdir -p "$D/devices/nokia-phi/boot" "$D/site"
+          cp stage/image/nokia-phi.img "$D/nokia-phi.img"
+          cp stage/kernel/zImage-nokia-phi-dtb "$D/zImage-nokia-phi-dtb"
+          cp devices/nokia-phi/cmdline.txt "$D/cmdline.txt"
+          cp devices/nokia-phi/boot/BootShim.efi "$D/devices/nokia-phi/boot/"
+          cp devices/nokia-phi/boot/emmc_appsboot.mbn "$D/devices/nokia-phi/boot/"
+          cp devices/nokia-phi/install-uefi-direct.mjs "$D/devices/nokia-phi/"
+          cp site/bcd.mjs "$D/site/"
+          cp devices/nokia-phi/UEFI-DIRECT.md "$D/"
+          test -s "$D/nokia-phi.img"
+          test -s "$D/zImage-nokia-phi-dtb"
+          test -s "$D/devices/nokia-phi/boot/BootShim.efi"
+          test -s "$D/devices/nokia-phi/boot/emmc_appsboot.mbn"
+          ls -lR "$D"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nokia-phi-efi-direct
+          path: stage/artifact/nokia-phi-efi-direct
+          retention-days: 3

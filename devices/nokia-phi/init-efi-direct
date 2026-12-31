@@ -1,0 +1,78 @@
+#!/bin/sh
+# initramfs /init for the UEFI direct path.
+# Finds the eMMC GPT partition named "Data", mounts it with ntfs3, loop-mounts
+# /Linux/nokia-phi.img on /newroot, then starts the Cheip OS init with PERSIST=1.
+# No kernel modules are used: ntfs3, loop and ext4 are built into the kernel.
+
+export PATH=/bin:/sbin
+export PERSIST=1
+
+/bin/mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+/bin/mount -t proc proc /proc 2>/dev/null || true
+/bin/mount -t sysfs sysfs /sys 2>/dev/null || true
+/bin/mkdir -p /mnt /newroot
+
+rescue() {
+  msg="ERROR: $*"
+  echo "$msg"
+  echo "$msg" > /dev/console 2>/dev/null || true
+  if [ -c /dev/tty0 ]; then
+    exec /bin/sh </dev/tty0 >/dev/tty0 2>&1
+  fi
+  exec /bin/sh </dev/console >/dev/console 2>&1
+}
+
+# Wait for the eMMC partition whose GPT name is Data.
+PART=""
+i=0
+while [ "$i" -lt 60 ]; do
+  for u in /sys/class/block/*/uevent; do
+    [ -r "$u" ] || continue
+    if /bin/grep -qx 'PARTNAME=Data' "$u" 2>/dev/null; then
+      n=${u%/uevent}
+      n=${n##*/}
+      if [ -b "/dev/$n" ]; then
+        PART="/dev/$n"
+        break
+      fi
+    fi
+  done
+  [ -n "$PART" ] && break
+  /bin/sleep 1
+  i=$((i + 1))
+done
+[ -n "$PART" ] || rescue "no eMMC partition with PARTNAME=Data (waited 60s)"
+echo "UEFI direct: Data partition is $PART"
+
+if ! /bin/mount -t ntfs3 -o rw,noatime "$PART" /mnt; then
+  echo "UEFI direct: ntfs3 mount failed, retry with force"
+  /bin/mount -t ntfs3 -o rw,noatime,force "$PART" /mnt ||
+    rescue "cannot mount $PART with ntfs3"
+fi
+echo "UEFI direct: mounted $PART on /mnt"
+
+[ -f /mnt/Linux/nokia-phi.img ] ||
+  rescue "/Linux/nokia-phi.img not found on Data"
+
+if ! /bin/mount -t ext4 -o rw,noatime,loop /mnt/Linux/nokia-phi.img /newroot; then
+  echo "UEFI direct: loop mount with -o loop failed, trying losetup"
+  LOOP=$(/bin/losetup -f) || rescue "no free loop device"
+  /bin/losetup "$LOOP" /mnt/Linux/nokia-phi.img ||
+    rescue "cannot attach $LOOP to /mnt/Linux/nokia-phi.img"
+  /bin/mount -t ext4 -o rw,noatime "$LOOP" /newroot ||
+    rescue "cannot mount $LOOP (ext4) on /newroot"
+fi
+echo "UEFI direct: mounted /Linux/nokia-phi.img on /newroot"
+
+[ -x /newroot/sbin/init ] || rescue "/newroot/sbin/init not found"
+
+for d in dev sys proc; do
+  /bin/mkdir -p "/newroot/$d"
+  /bin/mount --move "/$d" "/newroot/$d" ||
+    rescue "cannot move /$d to /newroot/$d"
+done
+
+echo "UEFI direct: switching to /newroot/sbin/init (PERSIST=1)"
+/bin/switch_root /newroot /sbin/init ||
+  rescue "switch_root failed"
+rescue "init exited"

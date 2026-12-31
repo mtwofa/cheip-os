@@ -268,6 +268,8 @@ export function bcdAddCheip(hive, { path = "\\Windows\\System32\\Boot\\cheipshim
   setElem(entry, E.desc, REG_SZ, sz(title));
   setElem(entry, E.noint, REG_BINARY, Uint8Array.of(1));
   setElem(mgr, E.noint, REG_BINARY, Uint8Array.of(1));
+  setElem(entry, E.testsign, REG_BINARY, Uint8Array.of(1));
+  setElem(mgr, E.testsign, REG_BINARY, Uint8Array.of(1));
   const order = elem(mgr, E.order) ? readMulti(elem(mgr, E.order).data) : [];
   if (!order.length && elem(mgr, E.def)) order.push(readSz(elem(mgr, E.def).data));
   if (!order.some((g) => up(g) === up(entry.name))) order.push(entry.name);
