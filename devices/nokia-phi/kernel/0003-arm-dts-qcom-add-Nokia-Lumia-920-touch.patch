@@ -1,0 +1,29 @@
+From: Cheip OS <cheipstudio@gmail.com>
+Subject: [PATCH] arm: dts: qcom: add Synaptics touch for Nokia Lumia 920
+
+The Lumia 920 (nokia-phi) uses a Synaptics RMI4 touch controller on I2C3
+(7-bit address 0x4b). The controller interrupt is GPIO 11, active low.
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+index 226bf73..0000000 100644
+--- a/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
++++ b/arch/arm/boot/dts/qcom/qcom-msm8960-nokia-phi.dts
+@@ -58,3 +58,21 @@ &sdcc3 {
+ 	status = "disabled";
+ };
+ 
++/* Synaptics RMI4 touch controller on I2C3 (RM-821) */
++&i2c3 {
++	status = "okay";
++	clock-frequency = <400000>;
++
++	touchscreen@4b {
++		compatible = "syna,rmi4-i2c";
++		reg = <0x4b>;
++		interrupt-parent = <&tlmm>;
++		interrupts = <11 2>; /* GPIO 11, active low */
++		/* Reset GPIO and supply still need checking against the
++		 * Windows driver and oempanel data. */
++		syna,startup-delay-ms = <200>;
++	};
++};
