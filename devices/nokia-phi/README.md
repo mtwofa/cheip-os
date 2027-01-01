@@ -8,14 +8,17 @@ parts do not work yet. The boot chain is in place.
 - SoC: Qualcomm MSM8960 (dual core)
 - Storage: 32 GB eMMC, no microSD slot
 - Boot chain: `BootShim.efi` -> lk1st for MSM8960 (`boot/`) -> extlinux
-- Installation target: the eMMC boot partition with `extlinux.conf`
-  (no Android boot image and no fastboot on this phone)
+- Installation target: a GPT disk image (`pmOS_boot` + `pmOS_root`) written
+  over the start of the stock `Data` partition, the same layout as
+  `nokia-martini`; there is no Android boot image on this phone.
 
 ## Boot chain
 
 The Lumia UEFI starts `BootShim.efi`; BootShim starts `emmc_appsboot.mbn`,
-which is lk1st built for MSM8960. lk1st reads `extlinux.conf` and starts the
-kernel with `qcom-msm8960-nokia-phi.dtb`. Files and rebuild steps:
+which is lk1st built for MSM8960. The stock EFIESP does not contain that file;
+the installer copies it there. lk1st publishes the two GPT partitions from
+inside the `Data` partition, reads `extlinux.conf` from `pmOS_boot` and starts
+the kernel with `qcom-msm8960-nokia-phi.dtb`. Files and rebuild steps:
 `boot/README.md` and `build/build-lk1st.sh`.
 
 The device info asks for this chain: `generate_bootimg="false"`,
